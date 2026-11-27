@@ -1,0 +1,570 @@
+/**
+ * Client-side WebSocket controller for Online Multiplayer Coup.
+ * Listens to authoritative server events and drives UI renderers/prompts without running a competing turn loop.
+ */
+
+import { ROLES } from '../config/roles.js';
+import { settings } from '../config/settings.js';
+import { CLIENT_MSG, SERVER_MSG } from './protocol.js';
+import { state, uiFlow, getPlayer, escapeHTML } from '../state/gameState.js';
+import { sfx } from '../audio/soundEngine.js';
+import { setActionBanner } from '../ui/banner.js';
+import { renderRoleCardHTML, renderRoleCardBackHTML } from '../ui/cardTemplates.js';
+import {
+  animateFlyingCoins,
+  animateFlyingCard,
+  triggerDeckShuffleAnim,
+  triggerArenaShake,
+  showTurnArrow,
+  startTimerRing,
+  stopTimer
+} from '../ui/animations.js';
+import {
+  renderAllSeats,
+  bumpCoinCounter,
+  showEmoteOnPlayer,
+  showQuickChatOnPlayer
+} from '../ui/seatRenderer.js';
+import {
+  renderBottomTrayWaiting,
+  renderHumanActionBar,
+  closeTargetSelection,
+  promptHumanReaction
+} from '../ui/actionDock.js';
+import { openMatchSummaryModal, renderLogList } from '../ui/modals.js';
+
+const STORAGE_KEY = 'coup_multiplayer_session';
+
+class MultiplayerClient {
+  constructor() {
+    this.ws = null;
+    this.connected = false;
+    this.heartbeatId = null;
+    this.mySeatId = 1;
+    this.roomCode = null;
+    this.playerToken = null;
+    this.lobby = null;
+    this.errorMsg = '';
+    this.onLobbyChange = null;
+    this.onSwitchToSolo = null;
+  }
+
+  getSession() {
+    try {
+      const raw = sessionStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  saveSession(roomCode, playerToken) {
+    try {
+      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ roomCode, playerToken }));
+    } catch (_) {}
+  }
+
+  clearSession() {
+    try {
+      sessionStorage.removeItem(STORAGE_KEY);
+    } catch (_) {}
+  }
+
+  connect() {
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+      return Promise.resolve();
+    }
+
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${window.location.host}/ws`;
+
+    return new Promise((resolve, reject) => {
+      const ws = new WebSocket(wsUrl);
+      this.ws = ws;
+
+      ws.onopen = () => {
+        this.connected = true;
+        this.errorMsg = '';
+        this.startHeartbeat();
+        this.notifyLobby();
+        resolve();
+      };
+
+      ws.onmessage = event => {
+        try {
+          const msg = JSON.parse(event.data);
+          this.handleServerMessage(msg);
+        } catch (err) {
+          console.error('Bad WS payload:', err);
+        }
+      };
+
+      ws.onerror = () => {
+        this.errorMsg = 'Unable to connect to multiplayer server.';
+        this.notifyLobby();
+        reject(new Error('WS_CONNECT_ERROR'));
+      };
+
+      ws.onclose = () => {
+        this.connected = false;
+        this.stopHeartbeat();
+        this.notifyLobby();
+      };
+    });
+  }
+
+  startHeartbeat() {
+    this.stopHeartbeat();
+    this.heartbeatId = setInterval(() => {
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.send(CLIENT_MSG.PING);
+      }
+    }, 25000);
+  }
+
+  stopHeartbeat() {
+    if (this.heartbeatId) {
+      clearInterval(this.heartbeatId);
+      this.heartbeatId = null;
+    }
+  }
+
+  send(type, payload = {}) {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+    this.ws.send(JSON.stringify({ type, ...payload }));
+    return true;
+  }
+
+  async createRoom(playerName) {
+    this.errorMsg = '';
+    await this.connect();
+    this.send(CLIENT_MSG.CREATE_ROOM, { playerName });
+  }
+
+  async joinRoom(roomCode, playerName) {
+    this.errorMsg = '';
+    await this.connect();
+    const saved = this.getSession();
+    const token = saved && saved.roomCode === roomCode.toUpperCase() ? saved.playerToken : null;
+    this.send(CLIENT_MSG.JOIN_ROOM, { roomCode, playerName, playerToken: token });
+  }
+
+  async reconnectSavedSession() {
+    const saved = this.getSession();
+    if (!saved?.roomCode || !saved?.playerToken) return;
+    await this.connect();
+    this.send(CLIENT_MSG.RECONNECT, { roomCode: saved.roomCode, playerToken: saved.playerToken });
+  }
+
+  setFillWithBots(fillWithBots) {
+    this.send(CLIENT_MSG.SET_ROOM_OPTIONS, { fillWithBots });
+  }
+
+  startMatch() {
+    this.send(CLIENT_MSG.START_MATCH);
+  }
+
+  leaveRoom() {
+    this.send(CLIENT_MSG.LEAVE_ROOM);
+    this.roomCode = null;
+    this.playerToken = null;
+    this.lobby = null;
+    this.clearSession();
+    this.notifyLobby();
+    if (this.onSwitchToSolo) this.onSwitchToSolo();
+  }
+
+  notifyLobby() {
+    if (this.onLobbyChange) this.onLobbyChange();
+  }
+
+  enterOnlineMode(roomCode, mySeatId) {
+    // Bump matchId to cleanly cancel any running local Solo match loop
+    state.matchId += 1;
+    state.mode = 'online';
+    state.roomCode = roomCode;
+    state.mySeatId = mySeatId;
+    stopTimer();
+    closeTargetSelection();
+    document.getElementById('spotlight-overlay').classList.remove('active');
+    document.getElementById('summary-overlay').classList.remove('active');
+
+    uiFlow.onSendEmote = emote => this.send(CLIENT_MSG.SEND_EMOTE, { emote });
+    uiFlow.onSendChat = msg => this.send(CLIENT_MSG.SEND_CHAT, { msg });
+  }
+
+  handleServerMessage(msg) {
+    switch (msg.type) {
+      case SERVER_MSG.PONG:
+        break;
+
+      case SERVER_MSG.ERROR:
+        this.errorMsg = msg.message || 'Server error';
+        this.notifyLobby();
+        break;
+
+      case SERVER_MSG.ROOM_JOINED:
+        this.roomCode = msg.roomCode;
+        this.mySeatId = msg.mySeatId;
+        this.playerToken = msg.playerToken;
+        this.lobby = msg.lobby;
+        this.errorMsg = '';
+        this.saveSession(msg.roomCode, msg.playerToken);
+        this.notifyLobby();
+        break;
+
+      case SERVER_MSG.LOBBY_UPDATE:
+        this.lobby = msg;
+        if (this.lobby?.players) {
+          const me = this.lobby.players.find(p => p.seatId === this.mySeatId);
+          if (me) settings.playerName = me.name;
+        }
+        this.notifyLobby();
+        break;
+
+      case SERVER_MSG.ROOM_CLOSED:
+        this.roomCode = null;
+        this.playerToken = null;
+        this.lobby = null;
+        this.clearSession();
+        this.notifyLobby();
+        break;
+
+      case SERVER_MSG.STATE_SYNC: {
+        if (state.mode !== 'online' || state.roomCode !== this.roomCode) {
+          this.enterOnlineMode(this.roomCode, msg.mySeatId || this.mySeatId);
+          document.getElementById('lobby-overlay').classList.remove('active');
+        }
+        const s = msg.state;
+        state.mySeatId = msg.mySeatId || this.mySeatId;
+        state.deckCount = s.deckCount;
+        state.players = s.players;
+        state.turnIndex = s.turnIndex;
+        state.turnNumber = s.turnNumber;
+        state.matchOver = s.matchOver;
+        state.winnerId = s.winnerId;
+        state.logs = s.logs || [];
+        state.stats = s.stats || { humanChallengesWon: 0, humanChallengesLost: 0 };
+        state.podBadges = s.podBadges || {};
+        state.targetMark = s.targetMark || null;
+        renderAllSeats(s.matchOver);
+        renderLogList();
+        if (!uiFlow.pendingHumanResolver && !s.matchOver) {
+          const activePlayer = state.players[state.turnIndex];
+          if (activePlayer && activePlayer.id !== state.mySeatId) {
+            renderBottomTrayWaiting(`${activePlayer.name}'s turn...`);
+          }
+        }
+        break;
+      }
+
+      case SERVER_MSG.BANNER_UPDATE:
+        setActionBanner(msg);
+        break;
+
+      case SERVER_MSG.FX_EVENT:
+        this.handleFxEvent(msg);
+        break;
+
+      case SERVER_MSG.SPOTLIGHT_STATE:
+        this.renderRemoteSpotlight(msg);
+        break;
+
+      case SERVER_MSG.PROMPT_TURN_ACTION:
+        this.handlePromptTurnAction(msg);
+        break;
+
+      case SERVER_MSG.PROMPT_REACTION:
+        this.handlePromptReaction(msg);
+        break;
+
+      case SERVER_MSG.PROMPT_SACRIFICE:
+        this.handlePromptSacrifice(msg);
+        break;
+
+      case SERVER_MSG.PROMPT_EXCHANGE:
+        this.handlePromptExchange(msg);
+        break;
+
+      case SERVER_MSG.CLEAR_PROMPT:
+        stopTimer();
+        closeTargetSelection();
+        uiFlow.pendingHumanResolver = null;
+        if (!state.matchOver) {
+          renderBottomTrayWaiting('Resolving...');
+        }
+        break;
+
+      case SERVER_MSG.MATCH_OVER:
+        this.handleMatchOver(msg);
+        break;
+    }
+  }
+
+  handleFxEvent(msg) {
+    switch (msg.fx) {
+      case 'FLY_COIN':
+        animateFlyingCoins(msg.fromId, msg.toId, msg.count);
+        break;
+      case 'FLY_CARD':
+        animateFlyingCard(msg.fromId, msg.toId);
+        break;
+      case 'SHUFFLE_DECK':
+        triggerDeckShuffleAnim();
+        break;
+      case 'SHAKE_ARENA':
+        triggerArenaShake();
+        break;
+      case 'TURN_ARROW':
+        showTurnArrow(msg.toPlayerId);
+        break;
+      case 'BUMP_COIN':
+        bumpCoinCounter(msg.playerId);
+        break;
+      case 'TIMER_RING':
+        startTimerRing(msg.playerId, msg.durationMs || 0);
+        break;
+      case 'STOP_TIMER':
+        stopTimer();
+        break;
+      case 'SFX':
+        sfx.play(msg.sound);
+        break;
+      case 'EMOTE':
+        showEmoteOnPlayer(msg.playerId, msg.emote);
+        break;
+      case 'CHAT':
+        showQuickChatOnPlayer(msg.playerId, msg.msg);
+        break;
+    }
+  }
+
+  renderRemoteSpotlight(msg) {
+    const overlay = document.getElementById('spotlight-overlay');
+    const content = document.getElementById('spotlight-content');
+
+    if (!msg.active) {
+      overlay.classList.remove('active');
+      return;
+    }
+
+    overlay.classList.add('active');
+
+    if (msg.mode === 'CHALLENGE') {
+      content.innerHTML = `
+        <div class="mb-2">
+          <div class="font-display text-base font-bold text-amber-300 drop-shadow">
+            Seat ${msg.challengerId} CHALLENGED Seat ${msg.defenderId}
+          </div>
+          <div class="text-xs font-extrabold text-slate-200 mt-0.5">
+            ${escapeHTML(msg.contextLabel)} • Claimed ${ROLES[msg.claimedRole].name}
+          </div>
+          <div class="text-[11px] font-bold text-emerald-300 mt-1">
+            ${escapeHTML(msg.defenderName)} reveals a card...
+          </div>
+        </div>
+        <div class="flex items-center justify-center gap-4 my-3">
+          ${msg.cardsMeta.map((c, idx) => {
+            if (!c.alive && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg');
+            if (idx === msg.revealIdx && msg.revealedRole) {
+              return `
+                <div class="relative">
+                  ${renderRoleCardHTML({ role: msg.revealedRole, alive: true }, 'card-lg')}
+                  ${msg.showWinStamp ? `<div class="win-stamp"><div class="win-stamp-text">WIN</div></div>` : ''}
+                </div>`;
+            }
+            return renderRoleCardBackHTML('card-lg');
+          }).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    if (msg.mode === 'TERMINATE_WAIT') {
+      content.innerHTML = `
+        <div class="mb-2">
+          <div class="font-display text-base font-bold text-amber-200 drop-shadow">${escapeHTML(msg.headline)}</div>
+          <div class="text-xs font-extrabold text-slate-300 mt-0.5">${escapeHTML(msg.subline || '')}</div>
+          <div class="text-[11px] font-bold text-rose-300 mt-1">${escapeHTML(msg.victimName)} selects a card to lose...</div>
+        </div>
+        <div class="flex items-center justify-center gap-4 my-3">
+          ${msg.cardsMeta.map(c => {
+            if (!c.alive && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg');
+            return renderRoleCardBackHTML('card-lg');
+          }).join('')}
+        </div>
+      `;
+      return;
+    }
+
+    if (msg.mode === 'TERMINATE_SLAM') {
+      content.innerHTML = `
+        <div class="mb-2">
+          <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(msg.headline)}</div>
+          <div class="text-xs font-extrabold text-slate-200 mt-0.5">${escapeHTML(msg.victimName)} lost ${ROLES[msg.lostRole].name}!</div>
+        </div>
+        <div class="flex items-center justify-center gap-4 my-3">
+          ${msg.cardsMeta.map((c, idx) => {
+            if (idx === msg.chosenIdx && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg', '', true);
+            if (!c.alive && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg');
+            return renderRoleCardBackHTML('card-lg');
+          }).join('')}
+        </div>
+      `;
+    }
+  }
+
+  handlePromptTurnAction(msg) {
+    renderHumanActionBar();
+    uiFlow.pendingHumanResolver = action => {
+      stopTimer();
+      uiFlow.pendingHumanResolver = null;
+      this.send(CLIENT_MSG.TURN_ACTION, { actionType: action.type, targetId: action.targetId });
+      renderBottomTrayWaiting('Sending move...');
+    };
+    startTimerRing(state.mySeatId, Math.min(msg.deadlineMs || 20000, 20000), () => {
+      closeTargetSelection();
+    });
+  }
+
+  handlePromptReaction(msg) {
+    promptHumanReaction({
+      promptText: msg.promptText,
+      canChallenge: msg.canChallenge,
+      canBlock: msg.canBlock,
+      blockRoles: msg.blockRoles || [],
+      durationMs: 15000
+    })
+      .then(choice => {
+        this.send(CLIENT_MSG.REACTION, { decision: choice.decision, role: choice.role });
+        renderBottomTrayWaiting('Reaction sent...');
+      })
+      .catch(() => {});
+  }
+
+  handlePromptSacrifice(msg) {
+    const overlay = document.getElementById('spotlight-overlay');
+    const content = document.getElementById('spotlight-content');
+    overlay.classList.add('active');
+
+    let selected = null;
+    const renderPicker = () => {
+      content.innerHTML = `
+        <div class="mb-2">
+          <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(msg.headline)}</div>
+          <div class="text-xs font-extrabold text-amber-200 mt-0.5">Choose 1 card to terminate</div>
+        </div>
+        <div class="flex items-center justify-center gap-4 my-3">
+          ${msg.cards.map((card, idx) => {
+            const selClass = selected === idx ? 'selectable-card' : '';
+            const attrs = card.alive ? `data-remote-sac-idx="${idx}"` : '';
+            return renderRoleCardHTML(card, `card-lg ${selClass}`, attrs);
+          }).join('')}
+        </div>
+        <button id="btn-remote-sac-confirm" class="react-btn react-pass w-44 ${selected === null ? 'opacity-50' : ''}" ${selected === null ? 'disabled' : ''}>
+          Confirm
+        </button>
+      `;
+
+      content.querySelectorAll('[data-remote-sac-idx]').forEach(el => {
+        el.onclick = () => {
+          sfx.play('click');
+          selected = Number(el.getAttribute('data-remote-sac-idx'));
+          renderPicker();
+        };
+      });
+
+      document.getElementById('btn-remote-sac-confirm').onclick = () => {
+        if (selected === null) return;
+        sfx.play('click');
+        this.send(CLIENT_MSG.SACRIFICE_CHOICE, { cardIndex: selected });
+      };
+    };
+
+    renderPicker();
+  }
+
+  handlePromptExchange(msg) {
+    const overlay = document.getElementById('spotlight-overlay');
+    const content = document.getElementById('spotlight-content');
+    overlay.classList.add('active');
+
+    const selectedSet = new Set();
+    const renderPicker = () => {
+      const done = selectedSet.size === msg.keepCount;
+      content.innerHTML = `
+        <div class="mb-2">
+          <div class="font-display text-base font-bold text-purple-300 drop-shadow">Magician Exchange</div>
+          <div class="text-xs font-extrabold text-amber-200 mt-0.5">
+            Choose ${msg.keepCount} card${msg.keepCount > 1 ? 's' : ''} to keep (${selectedSet.size}/${msg.keepCount})
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-center gap-3 my-3">
+          ${msg.pool.map((roleId, idx) => {
+            const isSel = selectedSet.has(idx);
+            return renderRoleCardHTML({ role: roleId, alive: true }, isSel ? 'selectable-card' : '', `data-remote-ex-idx="${idx}"`);
+          }).join('')}
+        </div>
+        <button id="btn-remote-ex-confirm" class="react-btn react-pass w-48 ${!done ? 'opacity-50' : ''}" ${!done ? 'disabled' : ''}>
+          Confirm Exchange
+        </button>
+      `;
+
+      content.querySelectorAll('[data-remote-ex-idx]').forEach(el => {
+        el.onclick = () => {
+          sfx.play('click');
+          const idx = Number(el.getAttribute('data-remote-ex-idx'));
+          if (selectedSet.has(idx)) {
+            selectedSet.delete(idx);
+          } else {
+            if (selectedSet.size >= msg.keepCount) {
+              const first = selectedSet.values().next().value;
+              selectedSet.delete(first);
+            }
+            selectedSet.add(idx);
+          }
+          renderPicker();
+        };
+      });
+
+      document.getElementById('btn-remote-ex-confirm').onclick = () => {
+        if (selectedSet.size !== msg.keepCount) return;
+        sfx.play('click');
+        overlay.classList.remove('active');
+        this.send(CLIENT_MSG.EXCHANGE_CHOICE, { keepIndices: [...selectedSet] });
+      };
+    };
+
+    renderPicker();
+  }
+
+  handleMatchOver(msg) {
+    stopTimer();
+    const winner = getPlayer(msg.winnerId);
+    const humanWon = msg.winnerId === state.mySeatId;
+    sfx.play(humanWon ? 'victory' : 'defeat');
+
+    const tray = document.getElementById('bottom-tray');
+    tray.innerHTML = `
+      <div class="flex flex-col items-center justify-center gap-1.5 h-full">
+        <div class="font-display text-xs font-bold ${humanWon ? 'text-amber-300' : 'text-rose-300'}">
+          ${humanWon ? 'You outbluffed the entire table!' : `${escapeHTML(msg.winnerName)} claimed victory!`}
+        </div>
+        <div class="grid grid-cols-2 gap-2 w-full max-w-[260px]">
+          <button id="btn-end-continue" class="react-btn react-pass h-9 text-xs">Summary</button>
+          <button id="btn-end-lobby" class="react-btn react-block h-9 text-xs">Lobby</button>
+        </div>
+      </div>
+    `;
+    document.getElementById('btn-end-continue').onclick = () => {
+      sfx.play('click');
+      openMatchSummaryModal(humanWon, winner);
+    };
+    document.getElementById('btn-end-lobby').onclick = () => {
+      sfx.play('click');
+      if (uiFlow.onOpenLobby) uiFlow.onOpenLobby();
+    };
+  }
+}
+
+export const mpClient = new MultiplayerClient();

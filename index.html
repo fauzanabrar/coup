@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Coup — Tabletop Card Game</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@600;700;800;900&display=swap" rel="stylesheet" />
+
+  <!-- Modular Stylesheets -->
+  <link rel="stylesheet" href="./styles/theme.css" />
+  <link rel="stylesheet" href="./styles/table.css" />
+  <link rel="stylesheet" href="./styles/players.css" />
+  <link rel="stylesheet" href="./styles/controls.css" />
+  <link rel="stylesheet" href="./styles/overlays.css" />
+</head>
+<body>
+  <div class="starfield"></div>
+
+  <!-- Main Portrait Tabletop Shell -->
+  <div id="app-shell">
+    <div class="arena-glow"></div>
+
+    <!-- 1. Compact Top Bar (~40px) -->
+    <header class="top-bar">
+      <button id="btn-settings" class="gold-circle-btn" aria-label="Settings" title="Settings">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+
+      <button id="btn-lobby" class="match-pill cursor-pointer hover:brightness-110 transition" title="Online Multiplayer Lobby">
+        <span>🌐</span>
+        <span id="match-mode-label">Solo match</span>
+        <span class="text-emerald-300/90 text-[10px]" id="turn-pill-text">• T1</span>
+      </button>
+
+      <button id="btn-rules" class="gold-circle-btn" aria-label="Role and Rules Guide" title="Rules & Roles">
+        <span class="font-display text-base font-bold leading-none">!</span>
+      </button>
+    </header>
+
+    <!-- 2. Spacious Emerald Felt Table -->
+    <main class="table-stage" id="table-stage">
+      <div class="felt-rail-outer">
+        <div class="felt-rail-inner">
+          <div class="felt-surface" id="felt-surface">
+
+            <!-- Strictly Stationary Top-Center Action Info Banner -->
+            <div id="action-info-banner" class="tone-neutral">
+              <div class="banner-icon-slot" id="banner-icon">🃏</div>
+              <div class="banner-text-slot">
+                <div class="banner-line-main" id="banner-main">Preparing table...</div>
+                <div class="banner-line-sub" id="banner-sub">20-card deck ready</div>
+              </div>
+            </div>
+
+            <!-- Smooth Curved Turn Indicator Arrow -->
+            <svg id="turn-arrow-svg" viewBox="0 0 360 420" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="arrowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.15" />
+                  <stop offset="65%" stop-color="#86efac" stop-opacity="0.95" />
+                  <stop offset="100%" stop-color="#ffffff" stop-opacity="1" />
+                </linearGradient>
+                <marker id="arrowHead" viewBox="0 0 14 14" refX="8" refY="7" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 1 1 L 12 7 L 1 13 z" fill="#ffffff" />
+                </marker>
+              </defs>
+              <g id="turn-arrow-layer"></g>
+            </svg>
+
+            <!-- Compact Center Deck & Coin Pile -->
+            <div class="center-hub" id="center-hub">
+              <div class="deck-stack" id="center-deck">
+                <div class="deck-layer" style="transform: translateY(4px);"></div>
+                <div class="deck-layer" style="transform: translateY(2px);"></div>
+                <div class="deck-top">
+                  <svg width="20" height="26" viewBox="0 0 28 36">
+                    <polygon points="14,2 26,18 14,34 2,18" fill="#f7c852" stroke="#9e620d" stroke-width="2"/>
+                    <polygon points="14,7 21,18 14,29 7,18" fill="#ffe999" opacity="0.65"/>
+                  </svg>
+                </div>
+              </div>
+              <div class="deck-count-pill" id="deck-count">20</div>
+              <div class="coin-pile-wrap" id="center-coin-pile">
+                <svg viewBox="0 0 90 46" width="48" height="24">
+                  <g stroke="#8a4f04" stroke-width="1.8">
+                    <ellipse cx="22" cy="34" rx="13" ry="6.5" fill="#d98c12"/>
+                    <ellipse cx="22" cy="31" rx="13" ry="6.5" fill="#facc15"/>
+                    <ellipse cx="68" cy="34" rx="13" ry="6.5" fill="#d98c12"/>
+                    <ellipse cx="68" cy="31" rx="13" ry="6.5" fill="#facc15"/>
+                    <ellipse cx="45" cy="37" rx="15" ry="7" fill="#c77b0a"/>
+                    <ellipse cx="45" cy="33" rx="15" ry="7" fill="#fde047"/>
+                    <ellipse cx="32" cy="26" rx="13" ry="6.5" fill="#d98c12"/>
+                    <ellipse cx="32" cy="23" rx="13" ry="6.5" fill="#facc15"/>
+                    <ellipse cx="58" cy="26" rx="13" ry="6.5" fill="#d98c12"/>
+                    <ellipse cx="58" cy="23" rx="13" ry="6.5" fill="#facc15"/>
+                    <ellipse cx="45" cy="20" rx="14" ry="6.8" fill="#d98c12"/>
+                    <ellipse cx="45" cy="16.5" rx="14" ry="6.8" fill="#fef08a"/>
+                  </g>
+                </svg>
+              </div>
+            </div>
+
+            <!-- Compact AI Opponent Pods (Upper-Left, Mid-Left, Upper-Right) -->
+            <div class="ai-seat" id="seat-3"></div>
+            <div class="ai-seat" id="seat-4"></div>
+            <div class="ai-seat" id="seat-2"></div>
+
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- 3. Compact Bottom Human Player HUD -->
+    <section class="human-dock" id="seat-1-dock">
+      <div class="human-profile-col" id="seat-1-profile"></div>
+      <div class="human-cards-area" id="seat-1-cards"></div>
+      <div class="utility-grid">
+        <button id="btn-log" class="util-btn" title="Match Log" aria-label="Match Log">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round">
+            <line x1="5" y1="7" x2="19" y2="7"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <line x1="5" y1="17" x2="14" y2="17"></line>
+          </svg>
+        </button>
+        <button id="btn-emotes" class="util-btn" title="Emotes" aria-label="Emotes">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+            <circle cx="12" cy="12" r="9"></circle>
+            <path d="M8.5 14.5s1.3 2 3.5 2 3.5-2 3.5-2"></path>
+            <circle cx="9" cy="10" r="1" fill="currentColor"></circle>
+            <circle cx="15" cy="10" r="1" fill="currentColor"></circle>
+          </svg>
+        </button>
+        <button id="btn-chat" class="util-btn" title="Quick Chat" aria-label="Quick Chat">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"></path>
+          </svg>
+        </button>
+        <button id="btn-audio" class="util-btn" title="Toggle Sound FX" aria-label="Toggle Sound FX">
+          <svg id="icon-audio-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+          </svg>
+          <svg id="icon-audio-off" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- 4. Locked-Grid Dark Footer Action Dock (Never overlaps table) -->
+    <footer class="bottom-tray" id="bottom-tray">
+      <div class="flex items-center justify-center h-full text-xs font-bold text-slate-400">
+        Shuffling deck...
+      </div>
+    </footer>
+
+    <!-- Emote Picker Popover -->
+    <div id="emote-popover" class="quick-popover">
+      <div class="grid grid-cols-3 gap-1.5">
+        <button class="emote-opt text-xl p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 transition" data-emote="😎">😎</button>
+        <button class="emote-opt text-xl p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 transition" data-emote="😂">😂</button>
+        <button class="emote-opt text-xl p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 transition" data-emote="😈">😈</button>
+        <button class="emote-opt text-xl p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 transition" data-emote="😱">😱</button>
+        <button class="emote-opt text-xl p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 transition" data-emote="🤔">🤔</button>
+        <button class="emote-opt text-xl p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 transition" data-emote="👍">👍</button>
+      </div>
+    </div>
+
+    <!-- Quick Chat Popover -->
+    <div id="chat-popover" class="quick-popover w-40">
+      <div class="flex flex-col gap-1">
+        <button class="chat-opt text-left text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-amber-500/20 text-amber-100 transition" data-msg="Trust me!">Trust me!</button>
+        <button class="chat-opt text-left text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-200 transition" data-msg="Bluff!">Bluff!</button>
+        <button class="chat-opt text-left text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-emerald-500/20 text-emerald-200 transition" data-msg="Nice try!">Nice try!</button>
+        <button class="chat-opt text-left text-[11px] font-extrabold px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-sky-500/20 text-sky-200 transition" data-msg="Don't touch me!">Don't touch me!</button>
+      </div>
+    </div>
+
+    <!-- Target Selection Dimmer -->
+    <div id="target-dimmer">
+      <div class="text-center mb-3">
+        <div id="target-title" class="font-display text-sm font-bold text-amber-200 drop-shadow">
+          Select a target player
+        </div>
+        <div id="target-subtitle" class="text-[11px] font-bold text-slate-300 mt-0.5">
+          Tap a highlighted opponent on the table
+        </div>
+      </div>
+      <div class="grid grid-cols-2 gap-3 max-w-[300px] w-full mx-auto">
+        <button id="btn-target-cancel" class="react-btn react-challenge">Cancel</button>
+        <button id="btn-target-confirm" class="react-btn react-pass opacity-50" disabled>Confirm</button>
+      </div>
+    </div>
+
+    <!-- Spotlight Overlay (Challenge Reveal / Termination / Exchange) -->
+    <div id="spotlight-overlay" class="overlay-backdrop">
+      <div id="spotlight-content" class="w-full max-w-[360px] flex flex-col items-center text-center"></div>
+    </div>
+
+    <!-- Card Inspector Modal -->
+    <div id="card-info-overlay" class="overlay-backdrop">
+      <div class="modal-panel p-4 text-center" id="card-info-panel"></div>
+    </div>
+
+    <!-- Settings Modal -->
+    <div id="settings-overlay" class="overlay-backdrop">
+      <div class="modal-panel p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="font-display text-lg font-bold text-amber-300">Settings</h2>
+          <button id="close-settings" class="w-7 h-7 rounded-full bg-slate-700/80 text-slate-200 font-bold text-xs hover:bg-slate-600">✕</button>
+        </div>
+
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="block text-[10px] font-extrabold text-slate-300 mb-1 uppercase tracking-wider">Player Name</label>
+            <input id="input-player-name" type="text" maxlength="14" value="Player 064"
+              class="w-full px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-white font-bold focus:outline-none focus:border-amber-400" />
+          </div>
+
+          <div class="flex items-center justify-between bg-slate-900/65 px-3 py-2 rounded-xl border border-slate-700/60">
+            <div>
+              <div class="font-extrabold text-slate-100">Sound Effects</div>
+              <div class="text-[10px] text-slate-400">Card slides, coins &amp; stamps</div>
+            </div>
+            <button id="toggle-sfx" class="px-3 py-1 rounded-full font-display font-bold text-[11px] bg-emerald-500 text-slate-950">ON</button>
+          </div>
+
+          <div class="flex items-center justify-between bg-slate-900/65 px-3 py-2 rounded-xl border border-slate-700/60">
+            <div>
+              <div class="font-extrabold text-slate-100">Reaction Countdown</div>
+              <div class="text-[10px] text-slate-400">15s turn &amp; response timer</div>
+            </div>
+            <button id="toggle-timer" class="px-3 py-1 rounded-full font-display font-bold text-[11px] bg-emerald-500 text-slate-950">ON</button>
+          </div>
+
+          <div class="bg-slate-900/65 px-3 py-2 rounded-xl border border-slate-700/60">
+            <div class="font-extrabold text-slate-100 mb-1.5">Animation Speed</div>
+            <div class="grid grid-cols-3 gap-1.5">
+              <button class="speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-amber-400 text-slate-950 border border-amber-200" data-speed="slow">Slow (Default)</button>
+              <button class="speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-slate-800 text-slate-300 border border-slate-700" data-speed="normal">Normal</button>
+              <button class="speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-slate-800 text-slate-300 border border-slate-700" data-speed="fast">Fast</button>
+            </div>
+          </div>
+
+          <div class="pt-1 grid grid-cols-2 gap-2.5">
+            <button id="btn-new-match-settings" class="react-btn react-challenge h-9 text-xs">New Match</button>
+            <button id="btn-save-settings" class="react-btn react-pass h-9 text-xs">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Rules Guide Modal -->
+    <div id="rules-overlay" class="overlay-backdrop">
+      <div class="modal-panel p-4 max-h-[82dvh] flex flex-col">
+        <div class="flex items-center justify-between mb-2.5 shrink-0">
+          <h2 class="font-display text-base font-bold text-amber-300">Roles &amp; Rules Guide</h2>
+          <button id="close-rules" class="w-7 h-7 rounded-full bg-slate-700/80 text-slate-200 font-bold text-xs hover:bg-slate-600">✕</button>
+        </div>
+        <div id="rules-body" class="overflow-y-auto nice-scroll pr-1 space-y-2 text-[11px] text-slate-200"></div>
+      </div>
+    </div>
+
+    <!-- Match Log Modal -->
+    <div id="log-overlay" class="overlay-backdrop">
+      <div class="modal-panel p-4 max-h-[76dvh] flex flex-col">
+        <div class="flex items-center justify-between mb-2.5 shrink-0">
+          <h2 class="font-display text-base font-bold text-amber-300">Match Log</h2>
+          <button id="close-log" class="w-7 h-7 rounded-full bg-slate-700/80 text-slate-200 font-bold text-xs hover:bg-slate-600">✕</button>
+        </div>
+        <div id="log-list" class="overflow-y-auto nice-scroll space-y-1.5 pr-1 text-[11px] min-h-[160px]"></div>
+      </div>
+    </div>
+
+    <!-- End Match Summary Modal -->
+    <div id="summary-overlay" class="overlay-backdrop">
+      <div class="modal-panel p-5 text-center" id="summary-content"></div>
+    </div>
+
+    <!-- Online Multiplayer Lobby Modal -->
+    <div id="lobby-overlay" class="overlay-backdrop">
+      <div class="modal-panel p-4" id="lobby-panel"></div>
+    </div>
+
+    <!-- Flying Coins / Cards Layer -->
+    <div id="fx-layer"></div>
+  </div>
+
+  <!-- Helpful hint if someone double-clicks index.html directly via file:// -->
+  <script>
+    if (window.location.protocol === 'file:') {
+      const tray = document.getElementById('bottom-tray');
+      if (tray) {
+        tray.innerHTML =
+          '<div class="flex items-center justify-center h-full text-center px-3 text-[11px] font-bold text-amber-200">' +
+          'ES modules require a local server. Run <code class="mx-1 px-1.5 py-0.5 rounded bg-slate-800 text-emerald-300">npm start</code> or use VS Code Live Server.' +
+          '</div>';
+      }
+    }
+  </script>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

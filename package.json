@@ -1,0 +1,11 @@
+{
+  "name": "coup-tabletop-game",
+  "version": "2.0.0",
+  "description": "4-player tabletop Coup card game with Solo AI mode and Bun WebSocket online multiplayer.",
+  "type": "module",
+  "scripts": {
+    "start": "bun run server/index.js",
+    "dev": "bun --watch server/index.js",
+    "test": "bun test"
+  }
+}

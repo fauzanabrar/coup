@@ -1,0 +1,124 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+
+import { ROLE_ORDER, COPIES_PER_ROLE } from '../src/config/roles.js';
+import {
+  createShuffledDeck,
+  createInitialPlayers,
+  getLivingPlayers,
+  getAliveCards,
+  hasAliveRole,
+  escapeHTML
+} from '../src/state/gameState.js';
+import {
+  mustPerformRaid,
+  canPerformRaid,
+  canPerformAssassinate,
+  getEligibleTargets,
+  calculateStealAmount,
+  checkVictory,
+  advanceTurn
+} from '../src/game/rules.js';
+
+test('createShuffledDeck creates 20 cards with 4 copies per role', () => {
+  const deck = createShuffledDeck();
+  assert.equal(deck.length, ROLE_ORDER.length * COPIES_PER_ROLE);
+
+  const counts = {};
+  for (const card of deck) {
+    counts[card] = (counts[card] || 0) + 1;
+  }
+  for (const role of ROLE_ORDER) {
+    assert.equal(counts[role], COPIES_PER_ROLE);
+  }
+});
+
+test('createInitialPlayers creates 1 human and 3 AI opponents', () => {
+  const players = createInitialPlayers('Alice');
+  assert.equal(players.length, 4);
+  assert.equal(players[0].name, 'Alice');
+  assert.equal(players[0].isHuman, true);
+  assert.deepEqual(
+    players.slice(1).map(p => p.personality),
+    ['bluffer', 'cautious', 'analytical']
+  );
+});
+
+test('action eligibility respects coin thresholds and mandatory Raid at 10+ coins', () => {
+  assert.equal(canPerformAssassinate({ coins: 2 }), false);
+  assert.equal(canPerformAssassinate({ coins: 3 }), true);
+  assert.equal(canPerformAssassinate({ coins: 9 }), true);
+  assert.equal(canPerformAssassinate({ coins: 10 }), false);
+
+  assert.equal(canPerformRaid({ coins: 6 }), false);
+  assert.equal(canPerformRaid({ coins: 7 }), true);
+
+  assert.equal(mustPerformRaid({ coins: 9 }), false);
+  assert.equal(mustPerformRaid({ coins: 10 }), true);
+});
+
+test('getEligibleTargets filters out eliminated players and prefers rich targets for STEAL', () => {
+  const mockState = {
+    players: [
+      { id: 1, coins: 2, eliminated: false },
+      { id: 2, coins: 0, eliminated: false },
+      { id: 3, coins: 4, eliminated: false },
+      { id: 4, coins: 5, eliminated: true }
+    ]
+  };
+
+  const stealTargets = getEligibleTargets(1, 'STEAL', mockState);
+  assert.deepEqual(stealTargets.map(p => p.id), [3]);
+
+  const raidTargets = getEligibleTargets(1, 'RAID', mockState);
+  assert.deepEqual(raidTargets.map(p => p.id), [2, 3]);
+});
+
+test('calculateStealAmount steals up to 2 coins without going negative', () => {
+  assert.equal(calculateStealAmount({ coins: 0 }), 0);
+  assert.equal(calculateStealAmount({ coins: 1 }), 1);
+  assert.equal(calculateStealAmount({ coins: 2 }), 2);
+  assert.equal(calculateStealAmount({ coins: 5 }), 2);
+});
+
+test('checkVictory detects last survivor and updates state', () => {
+  const mockState = {
+    matchOver: false,
+    winnerId: null,
+    players: [
+      { id: 1, eliminated: true },
+      { id: 2, eliminated: false },
+      { id: 3, eliminated: true },
+      { id: 4, eliminated: true }
+    ]
+  };
+
+  assert.equal(checkVictory(mockState), true);
+  assert.equal(mockState.matchOver, true);
+  assert.equal(mockState.winnerId, 2);
+});
+
+test('player card helpers and advanceTurn work as expected', () => {
+  const player = {
+    id: 1,
+    eliminated: false,
+    cards: [
+      { role: 'BARON', alive: false },
+      { role: 'SHADOW', alive: true }
+    ]
+  };
+
+  assert.equal(getAliveCards(player).length, 1);
+  assert.equal(hasAliveRole(player, 'BARON'), false);
+  assert.equal(hasAliveRole(player, 'SHADOW'), true);
+  assert.equal(getLivingPlayers({ players: [player, { id: 2, eliminated: true }] }).length, 1);
+
+  const turnState = { turnIndex: 3, turnNumber: 4, players: [{}, {}, {}, {}] };
+  advanceTurn(turnState);
+  assert.equal(turnState.turnIndex, 0);
+  assert.equal(turnState.turnNumber, 5);
+});
+
+test('escapeHTML escapes unsafe HTML characters', () => {
+  assert.equal(escapeHTML('<script>"hi"&</script>'), '&lt;script&gt;&quot;hi&quot;&amp;&lt;/script&gt;');
+});
