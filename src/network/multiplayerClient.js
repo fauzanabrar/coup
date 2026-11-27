@@ -13,6 +13,7 @@ import { renderRoleCardHTML, renderRoleCardBackHTML } from '../ui/cardTemplates.
 import {
   animateFlyingCoins,
   animateFlyingCard,
+  animateActionCallout,
   triggerDeckShuffleAnim,
   triggerArenaShake,
   showTurnArrow,
@@ -246,13 +247,18 @@ class MultiplayerClient {
         state.logs = s.logs || [];
         state.stats = s.stats || { humanChallengesWon: 0, humanChallengesLost: 0 };
         state.podBadges = s.podBadges || {};
+        state.turnAction = s.turnAction || null;
         state.targetMark = s.targetMark || null;
         renderAllSeats(s.matchOver);
         renderLogList();
         if (!uiFlow.pendingHumanResolver && !s.matchOver) {
           const activePlayer = state.players[state.turnIndex];
-          if (activePlayer && activePlayer.id !== state.mySeatId) {
-            renderBottomTrayWaiting(`${activePlayer.name}'s turn...`);
+          if (activePlayer) {
+            if (state.turnAction) {
+              renderBottomTrayWaiting(`Waiting on ${activePlayer.name}'s ${state.turnAction.text}...`);
+            } else if (activePlayer.id !== state.mySeatId) {
+              renderBottomTrayWaiting(`${activePlayer.name}'s turn — choosing an action...`);
+            }
           }
         }
         break;
@@ -309,6 +315,9 @@ class MultiplayerClient {
       case 'FLY_CARD':
         animateFlyingCard(msg.fromId, msg.toId);
         break;
+      case 'ACTION_CALLOUT':
+        animateActionCallout(msg);
+        break;
       case 'SHUFFLE_DECK':
         triggerDeckShuffleAnim();
         break;
@@ -354,7 +363,7 @@ class MultiplayerClient {
       content.innerHTML = `
         <div class="mb-2">
           <div class="font-display text-base font-bold text-amber-300 drop-shadow">
-            Seat ${msg.challengerId} CHALLENGED Seat ${msg.defenderId}
+            ${escapeHTML(msg.challengerName)} CHALLENGED ${escapeHTML(msg.defenderName)}
           </div>
           <div class="text-xs font-extrabold text-slate-200 mt-0.5">
             ${escapeHTML(msg.contextLabel)} • Claimed ${ROLES[msg.claimedRole].name}
@@ -420,11 +429,19 @@ class MultiplayerClient {
       stopTimer();
       uiFlow.pendingHumanResolver = null;
       this.send(CLIENT_MSG.TURN_ACTION, { actionType: action.type, targetId: action.targetId });
-      renderBottomTrayWaiting('Sending move...');
+      renderBottomTrayWaiting('Declaring action...');
     };
-    startTimerRing(state.mySeatId, Math.min(msg.deadlineMs || 20000, 20000), () => {
-      closeTargetSelection();
-    });
+    startTimerRing(
+      state.mySeatId,
+      Math.max(2000, (msg.deadlineMs || 22000) - 1000),
+      () => {
+        closeTargetSelection();
+        uiFlow.pendingHumanResolver = null;
+        renderBottomTrayWaiting('Time expired — auto-resolving turn...');
+      },
+      null,
+      true
+    );
   }
 
   handlePromptReaction(msg) {
@@ -433,11 +450,12 @@ class MultiplayerClient {
       canChallenge: msg.canChallenge,
       canBlock: msg.canBlock,
       blockRoles: msg.blockRoles || [],
-      durationMs: 15000
+      durationMs: Math.max(2000, (msg.deadlineMs || 17000) - 1000),
+      forceTimer: true
     })
       .then(choice => {
         this.send(CLIENT_MSG.REACTION, { decision: choice.decision, role: choice.role });
-        renderBottomTrayWaiting('Reaction sent...');
+        renderBottomTrayWaiting('Reaction sent — waiting for table...');
       })
       .catch(() => {});
   }
@@ -452,17 +470,28 @@ class MultiplayerClient {
       content.innerHTML = `
         <div class="mb-2">
           <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(msg.headline)}</div>
-          <div class="text-xs font-extrabold text-amber-200 mt-0.5">Choose 1 card to terminate</div>
+          ${msg.subline ? `<div class="text-[11px] font-bold text-slate-300 mt-0.5">${escapeHTML(msg.subline)}</div>` : ''}
+          <div class="text-xs font-extrabold text-amber-200 mt-1">Choose 1 alive card to lose</div>
+          <div class="reaction-timer-track mt-2 max-w-[240px] mx-auto">
+            <div class="reaction-timer-fill" id="spotlight-timer-fill"></div>
+          </div>
         </div>
-        <div class="flex items-center justify-center gap-4 my-3">
+        <div class="flex items-start justify-center gap-4 my-3">
           ${msg.cards.map((card, idx) => {
             const selClass = selected === idx ? 'selectable-card' : '';
             const attrs = card.alive ? `data-remote-sac-idx="${idx}"` : '';
-            return renderRoleCardHTML(card, `card-lg ${selClass}`, attrs);
+            const role = ROLES[card.role];
+            return `
+              <div class="flex flex-col items-center gap-1.5">
+                ${renderRoleCardHTML(card, `card-lg ${selClass}`, attrs)}
+                <span class="text-[10px] font-bold ${card.alive ? 'text-slate-300' : 'text-slate-500'} max-w-[104px] leading-tight">
+                  ${card.alive ? escapeHTML(role.shortEffect) : 'Already lost'}
+                </span>
+              </div>`;
           }).join('')}
         </div>
         <button id="btn-remote-sac-confirm" class="react-btn react-pass w-44 ${selected === null ? 'opacity-50' : ''}" ${selected === null ? 'disabled' : ''}>
-          Confirm
+          Confirm Sacrifice
         </button>
       `;
 
@@ -477,11 +506,19 @@ class MultiplayerClient {
       document.getElementById('btn-remote-sac-confirm').onclick = () => {
         if (selected === null) return;
         sfx.play('click');
+        stopTimer();
         this.send(CLIENT_MSG.SACRIFICE_CHOICE, { cardIndex: selected });
       };
     };
 
     renderPicker();
+    startTimerRing(
+      state.mySeatId,
+      Math.max(2000, (msg.deadlineMs || 25000) - 1000),
+      null,
+      () => document.getElementById('spotlight-timer-fill'),
+      true
+    );
   }
 
   handlePromptExchange(msg) {
@@ -490,19 +527,32 @@ class MultiplayerClient {
     overlay.classList.add('active');
 
     const selectedSet = new Set();
+    const handCount = typeof msg.handCount === 'number' ? msg.handCount : Math.max(0, msg.pool.length - 2);
     const renderPicker = () => {
       const done = selectedSet.size === msg.keepCount;
       content.innerHTML = `
         <div class="mb-2">
           <div class="font-display text-base font-bold text-purple-300 drop-shadow">Magician Exchange</div>
           <div class="text-xs font-extrabold text-amber-200 mt-0.5">
-            Choose ${msg.keepCount} card${msg.keepCount > 1 ? 's' : ''} to keep (${selectedSet.size}/${msg.keepCount})
+            Choose ${msg.keepCount} card${msg.keepCount > 1 ? 's' : ''} to keep (${selectedSet.size}/${msg.keepCount}) — others return to deck
+          </div>
+          <div class="reaction-timer-track mt-2 max-w-[240px] mx-auto">
+            <div class="reaction-timer-fill" id="spotlight-timer-fill"></div>
           </div>
         </div>
-        <div class="flex flex-wrap items-center justify-center gap-3 my-3">
+        <div class="flex flex-wrap items-start justify-center gap-3 my-3">
           ${msg.pool.map((roleId, idx) => {
             const isSel = selectedSet.has(idx);
-            return renderRoleCardHTML({ role: roleId, alive: true }, isSel ? 'selectable-card' : '', `data-remote-ex-idx="${idx}"`);
+            const fromHand = idx < handCount;
+            const role = ROLES[roleId];
+            return `
+              <div class="flex flex-col items-center gap-1">
+                <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${fromHand ? 'bg-slate-700 text-slate-200' : 'bg-purple-500/30 border border-purple-400/60 text-purple-200'}">
+                  ${fromHand ? 'In Hand' : 'New Draw'}
+                </span>
+                ${renderRoleCardHTML({ role: roleId, alive: true }, isSel ? 'selectable-card' : '', `data-remote-ex-idx="${idx}"`)}
+                <span class="text-[9px] font-bold text-slate-300 max-w-[68px] leading-tight">${escapeHTML(role.shortEffect)}</span>
+              </div>`;
           }).join('')}
         </div>
         <button id="btn-remote-ex-confirm" class="react-btn react-pass w-48 ${!done ? 'opacity-50' : ''}" ${!done ? 'disabled' : ''}>
@@ -530,12 +580,20 @@ class MultiplayerClient {
       document.getElementById('btn-remote-ex-confirm').onclick = () => {
         if (selectedSet.size !== msg.keepCount) return;
         sfx.play('click');
+        stopTimer();
         overlay.classList.remove('active');
         this.send(CLIENT_MSG.EXCHANGE_CHOICE, { keepIndices: [...selectedSet] });
       };
     };
 
     renderPicker();
+    startTimerRing(
+      state.mySeatId,
+      Math.max(2000, (msg.deadlineMs || 25000) - 1000),
+      null,
+      () => document.getElementById('spotlight-timer-fill'),
+      true
+    );
   }
 
   handleMatchOver(msg) {

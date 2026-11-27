@@ -3,7 +3,7 @@
  */
 
 import { settings, scaledMs } from '../config/settings.js';
-import { state, getPlayer, getVisualSlot } from '../state/gameState.js';
+import { state, getPlayer, getVisualSlot, escapeHTML } from '../state/gameState.js';
 import { sfx } from '../audio/soundEngine.js';
 import { getCoinSVG, getCardBackDiamondSVG } from './svgAssets.js';
 
@@ -96,6 +96,87 @@ export function animateFlyingCard(fromId, toId) {
   }, flightMs);
 }
 
+let calloutToken = 0;
+
+/**
+ * Enlarge the declared action/block callout in the center of the table,
+ * hold briefly so players read who did what to whom, then shrink & glide
+ * smoothly into the acting player's seat badge.
+ */
+export function animateActionCallout({ actorId, icon = '🃏', title = '', detail = '', tone = 'neutral' }) {
+  if (typeof document === 'undefined') return;
+  const fx = document.getElementById('fx-layer');
+  if (!fx) return;
+
+  calloutToken += 1;
+  const myToken = calloutToken;
+  fx.querySelectorAll('.center-action-callout').forEach(node => node.remove());
+
+  const feltEl = document.getElementById('felt-surface') || document.getElementById('table-stage');
+  const targetEl = document.getElementById(`avatar-wrap-${actorId}`) || getSeatAnchorEl(actorId);
+  const center = getElementCenter(feltEl);
+  const target = getElementCenter(targetEl);
+
+  state.calloutHiddenActorId = actorId;
+  document.querySelectorAll(`[data-callout-actor="${actorId}"]`).forEach(el => {
+    el.style.opacity = '0';
+  });
+
+  const popMs = scaledMs(220);
+  const holdMs = scaledMs(780);
+  const shrinkMs = scaledMs(420);
+
+  const el = document.createElement('div');
+  el.className = `center-action-callout tone-${tone}`;
+  el.style.left = `${center.x}px`;
+  el.style.top = `${center.y}px`;
+  el.style.opacity = '0';
+  el.style.transform = 'translate(-50%, -50%) scale(0.72)';
+  el.style.transition = `transform ${popMs}ms cubic-bezier(0.22, 1.28, 0.36, 1), opacity ${Math.round(popMs * 0.8)}ms ease`;
+  el.innerHTML = `
+    <div class="callout-icon">${escapeHTML(icon)}</div>
+    <div class="callout-body">
+      <div class="callout-title">${escapeHTML(title)}</div>
+      <div class="callout-detail">${escapeHTML(detail)}</div>
+    </div>
+  `;
+  fx.appendChild(el);
+
+  // Step 1: Enlarge smoothly in the center of the felt
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (calloutToken !== myToken) return;
+      el.style.opacity = '1';
+      el.style.transform = 'translate(-50%, -50%) scale(1.06)';
+    });
+  });
+
+  // Step 2: Shrink and glide directly onto the acting player
+  setTimeout(() => {
+    if (calloutToken !== myToken) return;
+    const dx = target.x - center.x;
+    const dy = target.y - center.y;
+    el.style.transition = `transform ${shrinkMs}ms cubic-bezier(0.4, 0, 0.2, 1), opacity ${shrinkMs}ms ease-in`;
+    el.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.26)`;
+    el.style.opacity = '0.15';
+  }, popMs + holdMs);
+
+  // Step 3: Land & pop the compact pill on the player's pod
+  setTimeout(() => {
+    el.remove();
+    if (calloutToken !== myToken) return;
+    if (state.calloutHiddenActorId === actorId) {
+      state.calloutHiddenActorId = null;
+    }
+    document.querySelectorAll(`[data-callout-actor="${actorId}"]`).forEach(pill => {
+      pill.style.opacity = '1';
+      pill.classList.remove('pill-land-pop');
+      void pill.offsetWidth;
+      pill.classList.add('pill-land-pop');
+    });
+  }, popMs + holdMs + shrinkMs - 40);
+}
+
 export function triggerDeckShuffleAnim() {
   const deck = document.getElementById('center-deck');
   deck.classList.remove('shuffling');
@@ -132,13 +213,13 @@ export function stopTimer() {
   document.querySelectorAll('.turn-ring-svg').forEach(el => el.remove());
 }
 
-export function startTimerRing(playerId, durationMs, onExpire, barFillEl = null) {
+export function startTimerRing(playerId, durationMs, onExpire, barFillOrGetter = null, forceTimer = false) {
   stopTimer();
   const player = getPlayer(playerId);
   const wrap = document.getElementById(`avatar-wrap-${playerId}`);
   if (!wrap) return;
 
-  const isTimed = player && player.id === state.mySeatId && settings.timerEnabled && durationMs > 0;
+  const isTimed = player && player.id === state.mySeatId && (forceTimer || settings.timerEnabled) && durationMs > 0;
   const circumference = 2 * Math.PI * 34;
 
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -164,6 +245,7 @@ export function startTimerRing(playerId, durationMs, onExpire, barFillEl = null)
     const frac = Math.max(0, 1 - elapsed / durationMs);
     progressCircle.style.strokeDashoffset = `${circumference * (1 - frac)}`;
     if (frac < 0.3) progressCircle.classList.add('urgent');
+    const barFillEl = typeof barFillOrGetter === 'function' ? barFillOrGetter() : barFillOrGetter;
     if (barFillEl) {
       barFillEl.style.width = `${(frac * 100).toFixed(1)}%`;
       if (frac < 0.3) barFillEl.classList.add('urgent');

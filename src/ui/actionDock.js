@@ -63,43 +63,62 @@ export function renderHumanActionBar() {
   const hasMagician = hasAliveRole(localPlayer, 'MAGICIAN');
   const hasBaron = hasAliveRole(localPlayer, 'BARON');
 
+  const roleSub = (roleName, owned, lockMsg = '') => {
+    if (lockMsg) return `<span class="act-btn-sub act-tag-lock">${lockMsg}</span>`;
+    return owned
+      ? `<span class="act-btn-sub act-tag-owned">${roleName} ✓</span>`
+      : `<span class="act-btn-sub act-tag-bluff">Bluff ${roleName}</span>`;
+  };
+
+  const genSub = (label, lockMsg = '') => {
+    if (lockMsg) return `<span class="act-btn-sub act-tag-lock">${lockMsg}</span>`;
+    return `<span class="act-btn-sub act-tag-safe">${label}</span>`;
+  };
+
+  const assassinateLock = mustRaid ? 'Must RAID!' : (!canAssassinate ? 'Need 3 🪙' : '');
+  const mustRaidLock = mustRaid ? 'Must RAID!' : '';
+  const raidSub = mustRaid ? 'MANDATORY!' : (canRaid ? 'Unblockable' : 'Need 7 🪙');
+
   const defaultHint = mustRaid
-    ? '10+ coins! You MUST perform a RAID (-7 coins)'
-    : 'Perform an action (hover or tap any button)';
+    ? '10+ coins! You MUST launch a RAID (-7 coins) on a player'
+    : 'Your turn — green tags (✓) are cards you actually hold; amber are bluffs';
 
   const tray = document.getElementById('bottom-tray');
   tray.innerHTML = `
     <div class="action-dock-grid">
       <div class="action-grid-6">
         <button class="act-btn act-steal" id="act-steal" data-hint="STEAL" ${mustRaid ? 'disabled' : ''}>
-          ${hasBandits ? '<span class="act-own-dot" title="You hold Bandits"></span>' : ''}
-          <span>🎭</span><span>Steal</span>
+          <span class="act-btn-main"><span>🎭</span><span>Steal +2</span></span>
+          ${roleSub('BANDITS', hasBandits, mustRaidLock)}
         </button>
         <button class="act-btn act-assassinate" id="act-assassinate" data-hint="ASSASSINATE" ${!canAssassinate ? 'disabled' : ''}>
-          ${hasShadow ? '<span class="act-own-dot" title="You hold Shadow"></span>' : ''}
-          <span>🗡️</span><span>Assassinate</span>
+          <span class="act-btn-main"><span>🗡️</span><span>Kill -3</span></span>
+          ${roleSub('SHADOW', hasShadow, assassinateLock)}
         </button>
         <button class="act-btn act-exchange" id="act-exchange" data-hint="EXCHANGE" ${mustRaid ? 'disabled' : ''}>
-          ${hasMagician ? '<span class="act-own-dot" title="You hold Magician"></span>' : ''}
-          <span>✨</span><span>Exchange</span>
+          <span class="act-btn-main"><span>✨</span><span>Swap 2</span></span>
+          ${roleSub('MAGICIAN', hasMagician, mustRaidLock)}
         </button>
 
         <button class="act-btn act-income" id="act-income" data-hint="INCOME" ${mustRaid ? 'disabled' : ''}>
-          <span>🪙</span><span>Income</span>
+          <span class="act-btn-main"><span>🪙</span><span>Income +1</span></span>
+          ${genSub('Safe', mustRaidLock)}
         </button>
         <button class="act-btn act-aid" id="act-aid" data-hint="FOREIGN_AID" ${mustRaid ? 'disabled' : ''}>
-          <span>📜</span><span>Foreign Aid</span>
+          <span class="act-btn-main"><span>📜</span><span>Aid +2</span></span>
+          ${genSub('Blk: Baron', mustRaidLock)}
         </button>
         <button class="act-btn act-tax" id="act-tax" data-hint="TAX" ${mustRaid ? 'disabled' : ''}>
-          ${hasBaron ? '<span class="act-own-dot" title="You hold Baron"></span>' : ''}
-          <span>🎩</span><span>Tax</span>
+          <span class="act-btn-main"><span>🎩</span><span>Tax +3</span></span>
+          ${roleSub('BARON', hasBaron, mustRaidLock)}
         </button>
       </div>
 
-      <button class="raid-btn ${canRaid ? 'raid-ready' : ''}" id="act-raid" data-hint="RAID" ${!canRaid ? 'disabled' : ''}>
+      <button class="raid-btn ${canRaid ? 'raid-ready' : ''} ${mustRaid ? 'raid-mandatory' : ''}" id="act-raid" data-hint="RAID" ${!canRaid ? 'disabled' : ''}>
         <span class="text-sm leading-none">⚔️</span>
         <span class="font-display text-[11px] font-extrabold tracking-wide leading-none">RAID</span>
         <span class="text-[9.5px] font-black leading-none">-7 🪙</span>
+        <span class="text-[8px] font-black leading-none opacity-90">${raidSub}</span>
       </button>
     </div>
 
@@ -111,12 +130,16 @@ export function renderHumanActionBar() {
   const hintStrip = document.getElementById('dock-hint-strip');
   tray.querySelectorAll('[data-hint]').forEach(btn => {
     const key = btn.getAttribute('data-hint');
-    btn.addEventListener('mouseenter', () => {
+    const showHint = () => {
       hintStrip.textContent = ACTION_HINTS[key] || defaultHint;
-    });
-    btn.addEventListener('mouseleave', () => {
+    };
+    const resetHint = () => {
       hintStrip.textContent = defaultHint;
-    });
+    };
+    btn.addEventListener('mouseenter', showHint);
+    btn.addEventListener('focus', showHint);
+    btn.addEventListener('mouseleave', resetHint);
+    btn.addEventListener('blur', resetHint);
   });
 
   const bind = (id, fn) => {
@@ -211,12 +234,20 @@ export function bindTargetSelectionButtons() {
 }
 
 /**
- * Renders fixed-grid Reaction Buttons (Pass / Challenge / Block) with countdown bar.
+ * Renders fixed-grid Reaction Buttons (Pass / Challenge / Block) with a persistent countdown bar.
  */
-export function promptHumanReaction({ promptText, canChallenge, canBlock, blockRoles = [], durationMs = 15000 }) {
+export function promptHumanReaction({
+  promptText,
+  canChallenge,
+  canBlock,
+  blockRoles = [],
+  durationMs = 15000,
+  forceTimer = false
+}) {
   return new Promise((resolve, reject) => {
     const currentMatchId = state.matchId;
     const myId = state.mySeatId || 1;
+    const localPlayer = getPlayer(myId);
     let settled = false;
 
     const finish = choice => {
@@ -230,29 +261,52 @@ export function promptHumanReaction({ promptText, canChallenge, canBlock, blockR
 
     uiFlow.pendingHumanResolver = finish;
 
+    const syncBarFillNow = () => {
+      const fillEl = document.getElementById('react-timer-fill');
+      if (!fillEl || !state.activeTimer?.durationMs) return;
+      const elapsed = Date.now() - state.activeTimer.startedAt;
+      const frac = Math.max(0, 1 - elapsed / state.activeTimer.durationMs);
+      fillEl.style.width = `${(frac * 100).toFixed(1)}%`;
+      if (frac < 0.3) fillEl.classList.add('urgent');
+    };
+
     const renderMainButtons = () => {
       const tray = document.getElementById('bottom-tray');
+      const singleRole = blockRoles.length === 1 ? blockRoles[0] : null;
+      const holdsSingle = singleRole && localPlayer && hasAliveRole(localPlayer, singleRole);
+      const holdsAnyBlock = blockRoles.some(r => localPlayer && hasAliveRole(localPlayer, r));
+
+      const blockMainLabel = singleRole ? `Block (${ROLES[singleRole].name})` : 'Block';
+      const blockSubLabel = singleRole
+        ? (holdsSingle ? 'You hold ✓' : 'Bluff!')
+        : (holdsAnyBlock ? 'You hold ✓' : 'Choose role');
+
       tray.innerHTML = `
         <div class="reaction-bar-wrap">
-          <div class="dock-hint-strip text-amber-200">${escapeHTML(promptText)}</div>
+          <div class="reaction-prompt-box">${escapeHTML(promptText)}</div>
           <div class="reaction-timer-track">
             <div class="reaction-timer-fill" id="react-timer-fill"></div>
           </div>
           <div class="reaction-btn-grid">
             <button id="react-btn-pass" class="react-btn react-pass">
-              <span>👍</span><span>Pass</span>
+              <span class="react-btn-row"><span>👍</span><span>Pass</span></span>
+              <span class="react-btn-sub">Allow</span>
             </button>
             ${canChallenge ? `
               <button id="react-btn-challenge" class="react-btn react-challenge">
-                <span>👎</span><span>Challenge</span>
+                <span class="react-btn-row"><span>👎</span><span>Challenge</span></span>
+                <span class="react-btn-sub">Catch bluff!</span>
               </button>` : ''}
             ${canBlock ? `
               <button id="react-btn-block" class="react-btn react-block">
-                <span>🛡️</span><span>Block</span>
+                <span class="react-btn-row"><span>🛡️</span><span>${blockMainLabel}</span></span>
+                <span class="react-btn-sub ${holdsAnyBlock ? 'text-emerald-200' : 'text-amber-200'}">${blockSubLabel}</span>
               </button>` : ''}
           </div>
         </div>
       `;
+
+      syncBarFillNow();
 
       document.getElementById('react-btn-pass').onclick = () => {
         sfx.play('pass');
@@ -275,17 +329,13 @@ export function promptHumanReaction({ promptText, canChallenge, canBlock, blockR
           }
         };
       }
-
-      const fillEl = document.getElementById('react-timer-fill');
-      startTimerRing(myId, durationMs, () => finish({ decision: 'PASS' }), fillEl);
     };
 
     const renderBlockRolePicker = () => {
-      const localPlayer = getPlayer(myId);
       const tray = document.getElementById('bottom-tray');
       tray.innerHTML = `
         <div class="reaction-bar-wrap">
-          <div class="dock-hint-strip text-sky-200">Choose role to claim for Block:</div>
+          <div class="reaction-prompt-box text-sky-200">Choose role to claim for Block (can be challenged!):</div>
           <div class="reaction-timer-track">
             <div class="reaction-timer-fill" id="react-timer-fill"></div>
           </div>
@@ -294,15 +344,18 @@ export function promptHumanReaction({ promptText, canChallenge, canBlock, blockR
               const owned = localPlayer && hasAliveRole(localPlayer, roleId);
               return `
                 <button class="react-btn react-block text-xs" data-block-role="${roleId}">
-                  ${getRoleIconMini(roleId)}
-                  <span>${ROLES[roleId].name}</span>
-                  ${owned ? '<span class="text-[9px] bg-emerald-400 text-slate-950 px-1 rounded-full">✓</span>' : ''}
+                  <span class="react-btn-row">${getRoleIconMini(roleId)}<span>${ROLES[roleId].name}</span></span>
+                  <span class="react-btn-sub ${owned ? 'text-emerald-200' : 'text-amber-200'}">${owned ? 'You hold ✓' : 'Bluff!'}</span>
                 </button>`;
             }).join('')}
-            <button id="btn-block-back" class="react-btn bg-slate-700 border border-slate-500 text-xs">Back</button>
+            <button id="btn-block-back" class="react-btn bg-slate-700 border border-slate-500 text-xs">
+              <span class="react-btn-row"><span>← Back</span></span>
+            </button>
           </div>
         </div>
       `;
+
+      syncBarFillNow();
 
       tray.querySelectorAll('[data-block-role]').forEach(btn => {
         btn.onclick = () => {
@@ -317,5 +370,12 @@ export function promptHumanReaction({ promptText, canChallenge, canBlock, blockR
     };
 
     renderMainButtons();
+    startTimerRing(
+      myId,
+      durationMs,
+      () => finish({ decision: 'PASS' }),
+      () => document.getElementById('react-timer-fill'),
+      forceTimer
+    );
   });
 }

@@ -11,6 +11,7 @@ import {
   escapeHTML
 } from '../src/state/gameState.js';
 import {
+  getStartingCoinsForSeat,
   mustPerformRaid,
   canPerformRaid,
   canPerformAssassinate,
@@ -20,9 +21,10 @@ import {
   advanceTurn
 } from '../src/game/rules.js';
 
-test('createShuffledDeck creates 20 cards with 4 copies per role', () => {
+test('createShuffledDeck creates 15 cards with 3 copies per role', () => {
   const deck = createShuffledDeck();
   assert.equal(deck.length, ROLE_ORDER.length * COPIES_PER_ROLE);
+  assert.equal(deck.length, 15);
 
   const counts = {};
   for (const card of deck) {
@@ -31,6 +33,13 @@ test('createShuffledDeck creates 20 cards with 4 copies per role', () => {
   for (const role of ROLE_ORDER) {
     assert.equal(counts[role], COPIES_PER_ROLE);
   }
+});
+
+test('getStartingCoinsForSeat applies 2-player 1-coin rule for first player', () => {
+  assert.equal(getStartingCoinsForSeat(0, 2, 0), 1);
+  assert.equal(getStartingCoinsForSeat(1, 2, 0), 2);
+  assert.equal(getStartingCoinsForSeat(0, 4, 0), 2);
+  assert.equal(getStartingCoinsForSeat(3, 4, 0), 2);
 });
 
 test('createInitialPlayers creates 1 human and 3 AI opponents', () => {

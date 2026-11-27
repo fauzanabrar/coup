@@ -53,8 +53,9 @@ export function renderRulesModal() {
   document.getElementById('rules-body').innerHTML = `
     <div class="bg-slate-900/70 p-2.5 rounded-xl border border-amber-500/30 space-y-1">
       <div class="font-display text-xs font-bold text-amber-300">How to Play Coup</div>
-      <p>Start with <strong>2 hidden cards</strong> (20-card deck: 4 per role) &amp; <strong>2 coins</strong>. Last survivor wins!</p>
-      <p>• <strong>Bluff &amp; Challenge:</strong> Claim any role action or block. Anyone can challenge — truth wins &amp; swaps the card with the deck; a bluff loses 1 card.</p>
+      <p>Start with <strong>2 hidden cards</strong> (15-card deck: 3 per role) &amp; <strong>2 coins</strong> (1st player starts with 1 coin in 2-player games). Last survivor wins!</p>
+      <p>• <strong>Bluff &amp; Challenge:</strong> Claim any role action or block. Anyone can challenge <em>before</em> a block occurs — truth wins &amp; swaps the card with the deck; a bluff loses 1 card.</p>
+      <p>• <strong>Assassinate Cost:</strong> Costs 3 coins upfront — <strong>refunded</strong> if caught bluffing by a challenge, <strong>lost</strong> if blocked by Countess.</p>
       <p>• <strong>General Actions:</strong> <strong>Income +1</strong> (safe), <strong>Foreign Aid +2</strong> (Baron blocks), <strong>RAID -7</strong> (unblockable; <strong>mandatory at 10+ coins</strong>).</p>
     </div>
     <div class="font-display text-xs font-bold text-amber-300 pt-1">The 5 Character Roles</div>
@@ -129,19 +130,19 @@ export function openMatchSummaryModal(humanWon, winner) {
       </div>
       <div class="flex justify-between">
         <span class="text-slate-300">Match Result</span>
-        <span class="${humanWon ? 'text-emerald-400' : 'text-rose-400'}">${winBonus > 0 ? '+' : ''}${winBonus} 🪙</span>
+        <span class="${humanWon ? 'text-emerald-400' : 'text-rose-400'}">${winBonus > 0 ? '+' : ''}${winBonus} pts</span>
       </div>
       <div class="flex justify-between">
         <span class="text-slate-300">Challenges Won (${state.stats.humanChallengesWon})</span>
-        <span class="text-emerald-400">+${chalWinCoins} 🪙</span>
+        <span class="text-emerald-400">+${chalWinCoins} pts</span>
       </div>
       <div class="flex justify-between">
         <span class="text-slate-300">Challenges Lost (${state.stats.humanChallengesLost})</span>
-        <span class="text-rose-400">${chalLoseCoins} 🪙</span>
+        <span class="text-rose-400">${chalLoseCoins} pts</span>
       </div>
       <div class="border-t border-slate-700 pt-1.5 flex justify-between text-sm">
-        <span class="text-amber-200">Total Reward</span>
-        <span class="${totalDelta >= 0 ? 'text-amber-300' : 'text-rose-300'}">${totalDelta >= 0 ? '+' : ''}${totalDelta} 🪙</span>
+        <span class="text-amber-200">Match Score</span>
+        <span class="${totalDelta >= 0 ? 'text-amber-300' : 'text-rose-300'}">${totalDelta >= 0 ? '+' : ''}${totalDelta} pts</span>
       </div>
     </div>
 

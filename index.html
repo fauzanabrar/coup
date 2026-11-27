@@ -39,7 +39,7 @@
       </button>
 
       <button id="btn-rules" class="gold-circle-btn" aria-label="Role and Rules Guide" title="Rules & Roles">
-        <span class="font-display text-base font-bold leading-none">!</span>
+        <span class="font-display text-base font-bold leading-none">?</span>
       </button>
     </header>
 
@@ -49,12 +49,15 @@
         <div class="felt-rail-inner">
           <div class="felt-surface" id="felt-surface">
 
-            <!-- Strictly Stationary Top-Center Action Info Banner -->
+            <!-- Strictly Stationary Top-Center Action & Phase Banner -->
             <div id="action-info-banner" class="tone-neutral">
               <div class="banner-icon-slot" id="banner-icon">🃏</div>
               <div class="banner-text-slot">
-                <div class="banner-line-main" id="banner-main">Preparing table...</div>
-                <div class="banner-line-sub" id="banner-sub">20-card deck ready</div>
+                <div class="banner-top-row">
+                  <span class="banner-phase-pill" id="banner-phase">SETUP</span>
+                  <div class="banner-line-main" id="banner-main">Preparing table...</div>
+                </div>
+                <div class="banner-line-sub" id="banner-sub">15-card deck ready</div>
               </div>
             </div>
 
@@ -236,7 +239,7 @@
           <div class="flex items-center justify-between bg-slate-900/65 px-3 py-2 rounded-xl border border-slate-700/60">
             <div>
               <div class="font-extrabold text-slate-100">Reaction Countdown</div>
-              <div class="text-[10px] text-slate-400">15s turn &amp; response timer</div>
+              <div class="text-[10px] text-slate-400">Turn &amp; reaction timer in Solo (Online always timed)</div>
             </div>
             <button id="toggle-timer" class="px-3 py-1 rounded-full font-display font-bold text-[11px] bg-emerald-500 text-slate-950">ON</button>
           </div>

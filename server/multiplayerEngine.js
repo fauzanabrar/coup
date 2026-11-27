@@ -12,7 +12,7 @@ import {
   getLivingPlayers,
   getAliveCards
 } from '../src/state/gameState.js';
-import { checkVictory, advanceTurn, calculateStealAmount, getEligibleTargets } from '../src/game/rules.js';
+import { checkVictory, advanceTurn, calculateStealAmount, getEligibleTargets, getStartingCoinsForSeat } from '../src/game/rules.js';
 import { aiChooseAction, aiChooseBestTarget, aiDecideChallenge, aiDecideBlock, aiChooseCardToLose, aiRankExchangePool } from '../src/ai/aiEngine.js';
 
 const AI_PERSONALITIES = ['bluffer', 'cautious', 'analytical'];
@@ -31,6 +31,7 @@ export function sanitizeStateForViewer(roomState, viewerSeatId) {
     logs: roomState.logs,
     stats: roomState.statsBySeat[viewerSeatId] || { humanChallengesWon: 0, humanChallengesLost: 0 },
     podBadges: roomState.podBadges,
+    turnAction: roomState.turnAction || null,
     targetMark: roomState.targetMark,
     players: roomState.players.map(p => ({
       id: p.id,
@@ -101,6 +102,7 @@ export class MultiplayerMatch {
       logs: [],
       statsBySeat: {},
       podBadges: {},
+      turnAction: null,
       targetMark: null
     };
     this.state.players.forEach(p => {
@@ -187,7 +189,20 @@ export class MultiplayerMatch {
   clearPodBadges() {
     this.state.podBadges = {};
     this.state.targetMark = null;
+    this.state.turnAction = null;
     this.syncAllSeats();
+  }
+
+  setTurnAction(actor, text, tone) {
+    this.state.turnAction = actor ? { actorId: actor.id, text, tone } : null;
+    this.syncAllSeats();
+  }
+
+  handlePlayerLeft(seatId) {
+    const pending = this.pendingPrompts.get(seatId);
+    if (pending) {
+      pending.finish(pending.fallbackFn());
+    }
   }
 
   awaitSeatPrompt(seatId, kind, msgType, payload, timeoutMs, fallbackFn, validatorFn) {
@@ -217,6 +232,7 @@ export class MultiplayerMatch {
         kind,
         replayType: msgType,
         replayPayload,
+        fallbackFn,
         validatorFn,
         finish,
         reject,
@@ -241,8 +257,8 @@ export class MultiplayerMatch {
 
   async start() {
     this.room.lastMatchId = this.state.matchId;
-    this.setBanner({ icon: '🃏', main: 'Dealing Cards', sub: '2 hidden roles per player', tone: 'neutral' });
-    this.addLog(`New ${this.state.players.length}-player online Coup match started.`, 'info');
+    this.setBanner({ icon: '🃏', phase: 'SETUP', main: 'Dealing Cards', sub: '2 hidden roles per player (15-card deck)', tone: 'neutral' });
+    this.addLog(`New ${this.state.players.length}-player online Coup match started (15-card deck).`, 'info');
     this.syncAllSeats();
 
     try {
@@ -261,13 +277,21 @@ export class MultiplayerMatch {
       }
       await this.delay(550);
 
-      this.setBanner({ icon: '🪙', main: 'Starting Treasury', sub: '2 gold coins per player', tone: 'income' });
-      for (const pid of dealOrder) {
-        const p = this.getPlayer(pid);
-        this.emitFx('FLY_COIN', { fromId: 'center', toId: pid, count: 2 });
-        p.coins = 2;
+      const isTwoPlayer = this.state.players.length === 2;
+      this.setBanner({
+        icon: '🪙',
+        phase: 'SETUP',
+        main: 'Starting Treasury',
+        sub: isTwoPlayer ? '1 coin for 1st player, 2 for 2nd (2P rule)' : '2 gold coins per player',
+        tone: 'income'
+      });
+      for (let idx = 0; idx < this.state.players.length; idx++) {
+        const p = this.state.players[idx];
+        const startCoins = getStartingCoinsForSeat(idx, this.state.players.length, 0);
+        this.emitFx('FLY_COIN', { fromId: 'center', toId: p.id, count: startCoins });
+        p.coins = startCoins;
         this.syncAllSeats();
-        this.emitFx('BUMP_COIN', { playerId: pid });
+        this.emitFx('BUMP_COIN', { playerId: p.id });
         await this.delay(320);
       }
       await this.delay(650);
@@ -344,7 +368,11 @@ export class MultiplayerMatch {
     anyoneCanBlock = false,
     promptBuilder
   }) {
-    const responders = getLivingPlayers(this.state).filter(p => p.id !== actor.id);
+    const isBlockWindow = canBlockRoles.length > 0 && !claimedRole;
+    const responders = isBlockWindow && !anyoneCanBlock
+      ? (target && !target.eliminated && target.id !== actor.id ? [target] : [])
+      : getLivingPlayers(this.state).filter(p => p.id !== actor.id);
+
     if (responders.length === 0) return { outcome: 'PASS' };
 
     const humanResponders = responders.filter(p => p.isHuman);
@@ -352,14 +380,12 @@ export class MultiplayerMatch {
 
     const aiPlans = aiResponders.map(ai => {
       const isTarget = target && target.id === ai.id;
-      const canBlock = canBlockRoles.length > 0 && (anyoneCanBlock || isTarget);
-      const isFatal = Boolean(isTarget && claimedRole === 'SHADOW');
-
-      if (canBlock) {
+      if (isBlockWindow) {
+        const isFatal = Boolean(isTarget && canBlockRoles.includes('COUNTESS'));
         const blockRole = aiDecideBlock(ai, canBlockRoles, isFatal, this.state);
         if (blockRole) return { ai, decision: 'BLOCK', role: blockRole };
-      }
-      if (claimedRole) {
+      } else if (claimedRole) {
+        const isFatal = Boolean(isTarget && claimedRole === 'SHADOW');
         const lastCardDanger = isFatal && getAliveCards(ai).length === 1;
         if (aiDecideChallenge(ai, claimedRole, isTarget, lastCardDanger, this.state)) {
           return { ai, decision: 'CHALLENGE' };
@@ -371,24 +397,24 @@ export class MultiplayerMatch {
     // If all responders are AI, stagger them like solo mode
     if (humanResponders.length === 0) {
       for (const plan of aiPlans) {
-        await this.delay(1000 + Math.random() * 450);
+        await this.delay(850 + Math.random() * 400);
         if (plan.decision === 'CHALLENGE') {
           this.emitFx('SFX', { sound: 'challenge' });
           this.setPodBadge(plan.ai.id, 'challenge', '👎 Challenge');
-          await this.delay(950);
+          await this.delay(900);
           return { outcome: 'CHALLENGE', challenger: plan.ai };
         }
         if (plan.decision === 'BLOCK') {
           return { outcome: 'BLOCK', blocker: plan.ai, blockRole: plan.role };
         }
         this.emitFx('SFX', { sound: 'pass' });
-        this.setPodBadge(plan.ai.id, 'pass', '👍');
+        this.setPodBadge(plan.ai.id, 'pass', '👍 Pass');
       }
-      await this.delay(700);
+      await this.delay(650);
       return { outcome: 'PASS' };
     }
 
-    // Mixed / all-human reaction race: first Challenge or Block wins; otherwise wait until everyone passes
+    // Mixed / all-human single-purpose race: first Challenge (or Block in a block window) claims the lock immediately
     return new Promise((resolve, reject) => {
       if (this.cancelled) {
         reject(new Error('MATCH_CANCELLED'));
@@ -411,33 +437,40 @@ export class MultiplayerMatch {
         }
       };
 
-      const finish = result => {
+      const finish = (result, visualDelayMs = 0) => {
         if (settled) return;
         settled = true;
         cleanup();
-        resolve(result);
+        if (visualDelayMs > 0) {
+          const tid = setTimeout(() => {
+            if (!this.cancelled) resolve(result);
+          }, visualDelayMs);
+          timeoutIds.push(tid);
+        } else {
+          resolve(result);
+        }
       };
 
       const maybeAllPassed = () => {
-        if (passedSeats.size >= responders.length) {
-          setTimeout(() => finish({ outcome: 'PASS' }), 650);
+        if (!settled && passedSeats.size >= responders.length) {
+          finish({ outcome: 'PASS' }, 550);
         }
       };
 
       // Schedule AI staggered reactions
       aiPlans.forEach((plan, index) => {
-        const delayMs = 1100 + index * 900 + Math.random() * 350;
+        const delayMs = 950 + index * 750 + Math.random() * 350;
         const tid = setTimeout(() => {
           if (settled || this.cancelled) return;
           if (plan.decision === 'CHALLENGE') {
             this.emitFx('SFX', { sound: 'challenge' });
             this.setPodBadge(plan.ai.id, 'challenge', '👎 Challenge');
-            setTimeout(() => finish({ outcome: 'CHALLENGE', challenger: plan.ai }), 900);
+            finish({ outcome: 'CHALLENGE', challenger: plan.ai }, 850);
           } else if (plan.decision === 'BLOCK') {
             finish({ outcome: 'BLOCK', blocker: plan.ai, blockRole: plan.role });
           } else {
             this.emitFx('SFX', { sound: 'pass' });
-            this.setPodBadge(plan.ai.id, 'pass', '👍');
+            this.setPodBadge(plan.ai.id, 'pass', '👍 Pass');
             passedSeats.add(plan.ai.id);
             maybeAllPassed();
           }
@@ -445,10 +478,10 @@ export class MultiplayerMatch {
         timeoutIds.push(tid);
       });
 
-      // Send reaction prompts to all living human responders
+      // Send reaction prompts to eligible human responders
       humanResponders.forEach(human => {
         const isTarget = target && target.id === human.id;
-        const canBlock = canBlockRoles.length > 0 && (anyoneCanBlock || isTarget);
+        const canBlock = isBlockWindow && (anyoneCanBlock || isTarget);
         const canChallenge = Boolean(claimedRole);
         const promptText = promptBuilder(human, isTarget);
 
@@ -474,12 +507,12 @@ export class MultiplayerMatch {
             if (choice.decision === 'CHALLENGE') {
               this.emitFx('SFX', { sound: 'challenge' });
               this.setPodBadge(human.id, 'challenge', '👎 Challenge');
-              setTimeout(() => finish({ outcome: 'CHALLENGE', challenger: human }), 800);
+              finish({ outcome: 'CHALLENGE', challenger: human }, 750);
             } else if (choice.decision === 'BLOCK') {
               finish({ outcome: 'BLOCK', blocker: human, blockRole: choice.role });
             } else {
               this.emitFx('SFX', { sound: 'pass' });
-              this.setPodBadge(human.id, 'pass', '👍');
+              this.setPodBadge(human.id, 'pass', '👍 Pass');
               passedSeats.add(human.id);
               maybeAllPassed();
             }
@@ -493,12 +526,13 @@ export class MultiplayerMatch {
     this.emitFx('SFX', { sound: 'challenge' });
     this.setBanner({
       icon: '⚔️',
-      main: `${challenger.name} challenges!`,
-      sub: `Checking ${defender.name} for ${ROLES[claimedRole].name}`,
+      phase: 'CHALLENGE',
+      main: `${challenger.name} challenges ${defender.name}!`,
+      sub: `Checking ${defender.name} for ${ROLES[claimedRole].name} (${contextLabel})`,
       tone: 'challenge'
     });
     this.addLog(
-      `Seat ${challenger.id} (${challenger.name}) CHALLENGED Seat ${defender.id} (${defender.name}) for ${ROLES[claimedRole].name} (${contextLabel}).`,
+      `${challenger.name} CHALLENGED ${defender.name} for ${ROLES[claimedRole].name} (${contextLabel}).`,
       'challenge'
     );
     this.syncAllSeats();
@@ -553,8 +587,9 @@ export class MultiplayerMatch {
 
       this.setBanner({
         icon: '🔄',
+        phase: 'PROVED',
         main: `${defender.name} proved ${ROLES[claimedRole].name}`,
-        sub: 'Swapping proven card with deck...',
+        sub: `Swapping card with deck • ${challenger.name} loses 1 card`,
         tone: 'neutral'
       });
       this.emitFx('FLY_CARD', { fromId: defender.id, toId: 'center' });
@@ -612,6 +647,7 @@ export class MultiplayerMatch {
         SERVER_MSG.PROMPT_SACRIFICE,
         {
           headline,
+          subline,
           cards: victim.cards.map(c => ({ alive: c.alive, role: c.role }))
         },
         25000,
@@ -667,19 +703,27 @@ export class MultiplayerMatch {
     this.addLog(`${victim.name} terminated ${ROLES[victim.cards[chosenIdx].role].name}.`, 'loss');
     if (getAliveCards(victim).length === 0) {
       victim.eliminated = true;
-      this.addLog(`${victim.name} has been ELIMINATED!`, 'elim');
+      if (victim.coins > 0) {
+        const returnedCoins = victim.coins;
+        victim.coins = 0;
+        this.emitFx('FLY_COIN', { fromId: victim.id, toId: 'center', count: returnedCoins });
+        this.addLog(`${victim.name} has been ELIMINATED (${returnedCoins} coins returned to treasury)!`, 'elim');
+      } else {
+        this.addLog(`${victim.name} has been ELIMINATED!`, 'elim');
+      }
     }
 
     this.syncAllSeats();
     await this.delay(1400);
     this.setSpotlight({ active: false });
-    await this.delay(1200);
+    await this.delay(1100);
   }
 
   async runExchangeFlow(actor) {
     this.setBanner({
       icon: '✨',
-      main: `${actor.name} — Exchange`,
+      phase: 'RESOLVING',
+      main: `${actor.name} → Exchange`,
       sub: 'Drawing 2 cards from center deck...',
       tone: 'exchange'
     });
@@ -693,7 +737,8 @@ export class MultiplayerMatch {
 
     const aliveIndices = actor.cards.map((c, idx) => (c.alive ? idx : -1)).filter(idx => idx !== -1);
     const keepCount = aliveIndices.length;
-    const pool = [...aliveIndices.map(i => actor.cards[i].role), ...drawn];
+    const handRoles = aliveIndices.map(i => actor.cards[i].role);
+    const pool = [...handRoles, ...drawn];
 
     let keptRoles = [];
     let returnedRoles = [];
@@ -701,7 +746,8 @@ export class MultiplayerMatch {
     if (actor.isHuman) {
       this.setBanner({
         icon: '✨',
-        main: `${actor.name} — Exchange`,
+        phase: 'RESOLVING',
+        main: `${actor.name} → Exchange`,
         sub: 'Choosing cards to keep...',
         tone: 'exchange'
       });
@@ -710,7 +756,7 @@ export class MultiplayerMatch {
         actor.id,
         'EXCHANGE',
         SERVER_MSG.PROMPT_EXCHANGE,
-        { pool, keepCount },
+        { pool, handCount: handRoles.length, keepCount },
         25000,
         () => Array.from({ length: keepCount }, (_, i) => i),
         msg => {
@@ -730,7 +776,8 @@ export class MultiplayerMatch {
     } else {
       this.setBanner({
         icon: '✨',
-        main: `${actor.name} — Exchange`,
+        phase: 'RESOLVING',
+        main: `${actor.name} → Exchange`,
         sub: 'Selecting cards to keep...',
         tone: 'exchange'
       });
@@ -759,28 +806,37 @@ export class MultiplayerMatch {
     this.emitFx('SHUFFLE_DECK');
     this.addLog(`${actor.name} exchanged 2 cards with the center deck.`, 'action');
     this.syncAllSeats();
-    await this.delay(900);
+    await this.delay(850);
   }
 
-  async resolveBlockAttempt(blocker, blockRole, blockContextText) {
+  async resolveBlockAttempt(blocker, blockRole, blockContextText, originalActor) {
     this.emitFx('SFX', { sound: 'block' });
-    this.state.podBadges = {};
-    this.setPodBadge(blocker.id, 'block', `🛡️ ${ROLES[blockRole].name}`);
-    this.setBanner({
+    const blockedActionName = blockContextText.replace(/^Block\s+/i, '');
+    this.emitFx('ACTION_CALLOUT', {
+      actorId: blocker.id,
       icon: '🛡️',
-      main: `${blocker.name} Blocks!`,
-      sub: `Claims ${ROLES[blockRole].name} (${blockContextText})`,
+      title: `Block (${ROLES[blockRole].name})`,
+      detail: `${blocker.name} blocks ${originalActor.name}'s ${blockedActionName}`,
       tone: 'block'
     });
-    this.addLog(`${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText}!`, 'block');
+    this.state.podBadges = {};
+    this.setPodBadge(blocker.id, 'block', `🛡️ Block (${ROLES[blockRole].name})`);
+    this.setBanner({
+      icon: '🛡️',
+      phase: 'BLOCK DECLARED',
+      main: `${blocker.name} blocks ${originalActor.name}!`,
+      sub: `Claims ${ROLES[blockRole].name} (${blockContextText}) — Challenge or Accept?`,
+      tone: 'block'
+    });
+    this.addLog(`${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText} against ${originalActor.name}!`, 'block');
 
-    await this.delay(1800);
+    await this.delay(1400);
 
     const res = await this.runReactionWindow({
       actor: blocker,
       claimedRole: blockRole,
       canBlockRoles: [],
-      promptBuilder: () => `Believe Seat ${blocker.id} holds ${ROLES[blockRole].name} to block?`
+      promptBuilder: () => `${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText}. Challenge ${blocker.name} or Accept Block?`
     });
 
     if (res.outcome === 'CHALLENGE') {
@@ -789,7 +845,7 @@ export class MultiplayerMatch {
 
     this.addLog(`Block by ${blocker.name} accepted.`, 'block');
     this.syncAllSeats();
-    await this.delay(800);
+    await this.delay(750);
     return true;
   }
 
@@ -800,54 +856,49 @@ export class MultiplayerMatch {
     challengeLabel,
     blockRoles,
     blockContextText,
-    promptBuilder,
-    postChallengePrompt,
-    isFatalAttack
+    challengePromptBuilder,
+    blockPrompt,
+    blockBannerSub
   }) {
-    const res = await this.runReactionWindow({
+    const challengeRes = await this.runReactionWindow({
       actor,
       target,
       claimedRole,
-      canBlockRoles: blockRoles,
+      canBlockRoles: [],
       anyoneCanBlock: false,
-      promptBuilder
+      promptBuilder: challengePromptBuilder
     });
 
     let proceeds = true;
     let blocked = false;
 
-    if (res.outcome === 'CHALLENGE') {
-      proceeds = await this.runChallengeSpotlight(res.challenger, actor, claimedRole, challengeLabel);
-      if (proceeds && !checkVictory(this.state) && !target.eliminated) {
-        if (target.isHuman) {
-          const postBlock = await this.awaitSeatPrompt(
-            target.id,
-            'REACTION',
-            SERVER_MSG.PROMPT_REACTION,
-            { promptText: postChallengePrompt, canChallenge: false, canBlock: true, blockRoles },
-            17000,
-            () => ({ decision: 'PASS' }),
-            msg => {
-              if (msg.type !== 'REACTION') return null;
-              if (msg.decision === 'PASS') return { decision: 'PASS' };
-              if (msg.decision === 'BLOCK' && blockRoles.includes(msg.role)) {
-                return { decision: 'BLOCK', role: msg.role };
-              }
-              return null;
-            }
-          );
-          if (postBlock.decision === 'BLOCK') {
-            blocked = await this.resolveBlockAttempt(target, postBlock.role, blockContextText);
-          }
-        } else {
-          const aiBlockRole = aiDecideBlock(target, blockRoles, isFatalAttack, this.state);
-          if (aiBlockRole) {
-            blocked = await this.resolveBlockAttempt(target, aiBlockRole, blockContextText);
-          }
-        }
+    if (challengeRes.outcome === 'CHALLENGE') {
+      proceeds = await this.runChallengeSpotlight(challengeRes.challenger, actor, claimedRole, challengeLabel);
+    }
+
+    if (proceeds && !checkVictory(this.state) && !target.eliminated) {
+      this.state.podBadges = {};
+      this.setBanner({
+        icon: ROLES[claimedRole].icon,
+        phase: 'STEP 2: BLOCK?',
+        main: `${actor.name} → ${challengeLabel} → ${target.name}`,
+        sub: blockBannerSub,
+        tone: claimedRole === 'SHADOW' ? 'assassinate' : 'steal'
+      });
+      this.syncAllSeats();
+
+      const blockRes = await this.runReactionWindow({
+        actor,
+        target,
+        claimedRole: null,
+        canBlockRoles: blockRoles,
+        anyoneCanBlock: false,
+        promptBuilder: () => blockPrompt
+      });
+
+      if (blockRes.outcome === 'BLOCK') {
+        blocked = await this.resolveBlockAttempt(blockRes.blocker, blockRes.blockRole, blockContextText, actor);
       }
-    } else if (res.outcome === 'BLOCK') {
-      blocked = await this.resolveBlockAttempt(res.blocker, res.blockRole, blockContextText);
     }
 
     return { proceeds, blocked };
@@ -866,6 +917,7 @@ export class MultiplayerMatch {
 
     this.setBanner({
       icon: '🎯',
+      phase: actor.isHuman ? 'PLAYER TURN' : 'BOT TURN',
       main: `${actor.name}'s Turn`,
       sub: actor.isHuman ? 'Waiting for player move...' : 'Thinking of a move...',
       tone: 'neutral'
@@ -875,25 +927,48 @@ export class MultiplayerMatch {
 
     switch (action.type) {
       case 'INCOME': {
-        this.setBanner({ icon: '🪙', main: 'Income +1', sub: `${actor.name} takes 1 coin`, tone: 'income' });
+        this.emitFx('ACTION_CALLOUT', {
+          actorId: actor.id,
+          icon: '🪙',
+          title: 'Income +1',
+          detail: `${actor.name} takes 1 coin (Safe)`,
+          tone: 'income'
+        });
+        this.setTurnAction(actor, '🪙 Income +1', 'income');
+        this.setBanner({
+          icon: '🪙',
+          phase: 'SAFE ACTION',
+          main: `${actor.name} → Income (+1)`,
+          sub: 'Unblockable & cannot be challenged',
+          tone: 'income'
+        });
         this.addLog(`${actor.name} takes Income (+1 coin).`, 'action');
         this.syncAllSeats();
-        await this.delay(500);
+        await this.delay(950);
         this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: 1 });
-        await this.delay(900);
+        await this.delay(850);
         actor.coins += 1;
         this.syncAllSeats();
         this.emitFx('BUMP_COIN', { playerId: actor.id });
-        await this.delay(950);
+        await this.delay(650);
         break;
       }
 
       case 'RAID': {
         const target = this.getPlayer(action.targetId);
+        this.emitFx('ACTION_CALLOUT', {
+          actorId: actor.id,
+          icon: '⚔️',
+          title: 'RAID -7',
+          detail: `${actor.name} raids ${target.name} (Unblockable)`,
+          tone: 'raid'
+        });
+        this.setTurnAction(actor, `⚔️ RAID → ${target.name}`, 'raid');
         this.setBanner({
           icon: '⚔️',
-          main: 'Raid -7',
-          sub: `${actor.name} → ${target.name} (unblockable)`,
+          phase: 'UNBLOCKABLE',
+          main: `${actor.name} → RAID → ${target.name}`,
+          sub: 'Paid 7 coins — target must sacrifice 1 card',
           tone: 'raid'
         });
         this.state.targetMark = { playerId: target.id, label: 'RAID Target' };
@@ -902,56 +977,79 @@ export class MultiplayerMatch {
         this.syncAllSeats();
         this.emitFx('BUMP_COIN', { playerId: actor.id });
         this.emitFx('FLY_COIN', { fromId: actor.id, toId: 'center', count: 4 });
-        await this.delay(1800);
-        await this.terminateOneCard(target, `${target.name} RAIDED by ${actor.name}`, 'Unblockable Coup RAID');
+        await this.delay(1500);
+        await this.terminateOneCard(target, `${target.name} RAIDED by ${actor.name}`, 'Unblockable Coup RAID (-7 coins)');
         break;
       }
 
       case 'FOREIGN_AID': {
+        this.emitFx('ACTION_CALLOUT', {
+          actorId: actor.id,
+          icon: '📜',
+          title: 'Foreign Aid +2',
+          detail: `${actor.name} requests +2 coins (BARON can block)`,
+          tone: 'aid'
+        });
+        this.setTurnAction(actor, '📜 Foreign Aid +2', 'aid');
         this.setBanner({
           icon: '📜',
-          main: 'Foreign Aid +2',
-          sub: `${actor.name} • Blocked by BARON`,
+          phase: 'BLOCK WINDOW',
+          main: `${actor.name} → Foreign Aid (+2)`,
+          sub: `Anyone claiming BARON can block ${actor.name}`,
           tone: 'aid'
         });
         this.addLog(`${actor.name} requests Foreign Aid (+2 coins).`, 'action');
         this.syncAllSeats();
-        await this.delay(1800);
+        await this.delay(1400);
 
         const res = await this.runReactionWindow({
           actor,
           canBlockRoles: ['BARON'],
           anyoneCanBlock: true,
-          promptBuilder: () => 'BARON can block Foreign Aid (+2)'
+          promptBuilder: () => `${actor.name} requests Foreign Aid (+2). Block by claiming BARON, or Allow?`
         });
 
         let blocked = false;
         if (res.outcome === 'BLOCK') {
-          blocked = await this.resolveBlockAttempt(res.blocker, 'BARON', 'Block Foreign Aid');
+          blocked = await this.resolveBlockAttempt(res.blocker, 'BARON', 'Block Foreign Aid', actor);
         }
 
         if (!blocked && !checkVictory(this.state) && !actor.eliminated) {
           this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: 2 });
-          await this.delay(920);
+          await this.delay(900);
           actor.coins += 2;
           this.addLog(`${actor.name} gained +2 coins from Foreign Aid.`, 'action');
           this.syncAllSeats();
           this.emitFx('BUMP_COIN', { playerId: actor.id });
-          await this.delay(850);
+          await this.delay(800);
         }
         break;
       }
 
       case 'TAX': {
-        this.setBanner({ icon: '🎩', main: 'Tax +3', sub: `${actor.name} claims BARON`, tone: 'tax' });
+        this.emitFx('ACTION_CALLOUT', {
+          actorId: actor.id,
+          icon: '🎩',
+          title: 'Tax +3',
+          detail: `${actor.name} claims BARON for +3 coins`,
+          tone: 'tax'
+        });
+        this.setTurnAction(actor, '🎩 Tax +3 (BARON)', 'tax');
+        this.setBanner({
+          icon: '🎩',
+          phase: 'CHALLENGE WINDOW',
+          main: `${actor.name} → Tax (+3)`,
+          sub: `Claims BARON • Challenge ${actor.name} or Pass?`,
+          tone: 'tax'
+        });
         this.addLog(`${actor.name} claims BARON for Tax (+3 coins).`, 'action');
         this.syncAllSeats();
-        await this.delay(1800);
+        await this.delay(1400);
 
         const res = await this.runReactionWindow({
           actor,
           claimedRole: 'BARON',
-          promptBuilder: () => `Believe Seat ${actor.id} holds BARON for Tax +3?`
+          promptBuilder: () => `${actor.name} claims BARON for Tax (+3). Challenge or Pass?`
         });
 
         let proceeds = true;
@@ -961,26 +1059,40 @@ export class MultiplayerMatch {
 
         if (proceeds && !checkVictory(this.state) && !actor.eliminated) {
           this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: 3 });
-          await this.delay(960);
+          await this.delay(940);
           actor.coins += 3;
           this.addLog(`${actor.name} collected +3 coins from Tax.`, 'action');
           this.syncAllSeats();
           this.emitFx('BUMP_COIN', { playerId: actor.id });
-          await this.delay(850);
+          await this.delay(800);
         }
         break;
       }
 
       case 'EXCHANGE': {
-        this.setBanner({ icon: '✨', main: 'Exchange', sub: `${actor.name} claims MAGICIAN`, tone: 'exchange' });
+        this.emitFx('ACTION_CALLOUT', {
+          actorId: actor.id,
+          icon: '✨',
+          title: 'Exchange',
+          detail: `${actor.name} claims MAGICIAN to swap 2 cards`,
+          tone: 'exchange'
+        });
+        this.setTurnAction(actor, '✨ Exchange (MAGICIAN)', 'exchange');
+        this.setBanner({
+          icon: '✨',
+          phase: 'CHALLENGE WINDOW',
+          main: `${actor.name} → Exchange`,
+          sub: `Claims MAGICIAN • Challenge ${actor.name} or Pass?`,
+          tone: 'exchange'
+        });
         this.addLog(`${actor.name} claims MAGICIAN to Exchange cards.`, 'action');
         this.syncAllSeats();
-        await this.delay(1800);
+        await this.delay(1400);
 
         const res = await this.runReactionWindow({
           actor,
           claimedRole: 'MAGICIAN',
-          promptBuilder: () => `Believe Seat ${actor.id} holds MAGICIAN?`
+          promptBuilder: () => `${actor.name} claims MAGICIAN to Exchange 2 cards. Challenge or Pass?`
         });
 
         let proceeds = true;
@@ -996,16 +1108,25 @@ export class MultiplayerMatch {
 
       case 'STEAL': {
         const target = this.getPlayer(action.targetId);
+        this.emitFx('ACTION_CALLOUT', {
+          actorId: actor.id,
+          icon: '🎭',
+          title: 'Steal +2',
+          detail: `${actor.name} steals from ${target.name} (Claims BANDITS)`,
+          tone: 'steal'
+        });
+        this.setTurnAction(actor, `🎭 Steal → ${target.name}`, 'steal');
         this.setBanner({
           icon: '🎭',
-          main: 'Steal +2',
-          sub: `${actor.name} → ${target.name} (BANDITS)`,
+          phase: 'STEP 1: CHALLENGE?',
+          main: `${actor.name} → Steal (+2) → ${target.name}`,
+          sub: `Claims BANDITS • Challenge ${actor.name} or Pass?`,
           tone: 'steal'
         });
         this.state.targetMark = { playerId: target.id, label: 'Steal Target' };
         this.addLog(`${actor.name} claims BANDITS to Steal from ${target.name}.`, 'attack');
         this.syncAllSeats();
-        await this.delay(1800);
+        await this.delay(1400);
 
         const { proceeds, blocked } = await this.resolveTargetedAttackReaction({
           actor,
@@ -1014,19 +1135,19 @@ export class MultiplayerMatch {
           challengeLabel: 'Steal +2',
           blockRoles: ['BANDITS', 'MAGICIAN'],
           blockContextText: 'Block Steal',
-          promptBuilder: (_, isTarget) =>
+          challengePromptBuilder: (_, isTarget) =>
             isTarget
-              ? `Seat ${actor.id} is Stealing from you! Block or Challenge?`
-              : `Believe Seat ${actor.id} holds BANDITS to Steal?`,
-          postChallengePrompt: 'Steal still active! Block with BANDITS or MAGICIAN?',
-          isFatalAttack: false
+              ? `Step 1/2: ${actor.name} tries to Steal from YOU (claims BANDITS). Challenge first, or Pass (you can Block next)?`
+              : `Step 1/2: ${actor.name} claims BANDITS to Steal from ${target.name}. Challenge ${actor.name} or Pass?`,
+          blockPrompt: `Step 2/2: ${actor.name} is Stealing from YOU! Block with BANDITS / MAGICIAN, or Accept?`,
+          blockBannerSub: `Waiting for ${target.name} to Block (BANDITS/MAGICIAN) or Accept`
         });
 
         if (proceeds && !blocked && !checkVictory(this.state) && !actor.eliminated && !target.eliminated) {
           const stolen = calculateStealAmount(target);
           if (stolen > 0) {
             this.emitFx('FLY_COIN', { fromId: target.id, toId: actor.id, count: stolen });
-            await this.delay(940);
+            await this.delay(920);
             target.coins -= stolen;
             actor.coins += stolen;
             this.addLog(`${actor.name} stole ${stolen} coin${stolen > 1 ? 's' : ''} from ${target.name}.`, 'attack');
@@ -1037,7 +1158,7 @@ export class MultiplayerMatch {
             this.addLog(`${target.name} had 0 coins to steal.`, 'info');
             this.syncAllSeats();
           }
-          await this.delay(850);
+          await this.delay(800);
         }
         break;
       }
@@ -1045,10 +1166,19 @@ export class MultiplayerMatch {
       case 'ASSASSINATE': {
         const target = this.getPlayer(action.targetId);
         actor.coins -= 3;
+        this.emitFx('ACTION_CALLOUT', {
+          actorId: actor.id,
+          icon: '🗡️',
+          title: 'Assassinate -3',
+          detail: `${actor.name} assassinates ${target.name} (Paid 3 🪙 • SHADOW)`,
+          tone: 'assassinate'
+        });
+        this.setTurnAction(actor, `🗡️ Kill → ${target.name}`, 'assassinate');
         this.setBanner({
           icon: '🗡️',
-          main: 'Assassinate -3',
-          sub: `${actor.name} → ${target.name} (SHADOW)`,
+          phase: 'STEP 1: CHALLENGE?',
+          main: `${actor.name} → Assassinate → ${target.name}`,
+          sub: `Paid 3 🪙 • Claims SHADOW • Challenge ${actor.name} or Pass?`,
           tone: 'assassinate'
         });
         this.state.targetMark = { playerId: target.id, label: 'Assassinate!' };
@@ -1056,7 +1186,7 @@ export class MultiplayerMatch {
         this.syncAllSeats();
         this.emitFx('BUMP_COIN', { playerId: actor.id });
         this.emitFx('FLY_COIN', { fromId: actor.id, toId: 'center', count: 3 });
-        await this.delay(1800);
+        await this.delay(1400);
 
         const { proceeds, blocked } = await this.resolveTargetedAttackReaction({
           actor,
@@ -1065,15 +1195,33 @@ export class MultiplayerMatch {
           challengeLabel: 'Assassinate -3',
           blockRoles: ['COUNTESS'],
           blockContextText: 'Block Assassinate',
-          promptBuilder: (_, isTarget) =>
+          challengePromptBuilder: (_, isTarget) =>
             isTarget
-              ? `Seat ${actor.id} is Assassinating you! Block with COUNTESS?`
-              : `Believe Seat ${actor.id} holds SHADOW to Assassinate?`,
-          postChallengePrompt: 'Assassination incoming! Block with COUNTESS?',
-          isFatalAttack: true
+              ? `Step 1/2: ${actor.name} Assassinates YOU (claims SHADOW). Challenge first, or Pass (you can Block next)?`
+              : `Step 1/2: ${actor.name} claims SHADOW to Assassinate ${target.name}. Challenge ${actor.name} or Pass?`,
+          blockPrompt: `Step 2/2: Assassination incoming from ${actor.name}! Block with COUNTESS or lose 1 card?`,
+          blockBannerSub: `Waiting for ${target.name} to Block (COUNTESS) or Accept`
         });
 
-        if (proceeds && !blocked && !checkVictory(this.state) && !target.eliminated) {
+        if (!proceeds) {
+          if (!actor.eliminated) {
+            actor.coins += 3;
+            this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: 3 });
+            this.addLog(`3 coins refunded to ${actor.name} (Assassinate failed by challenge).`, 'info');
+            this.syncAllSeats();
+            this.emitFx('BUMP_COIN', { playerId: actor.id });
+            await this.delay(850);
+          }
+          break;
+        }
+
+        if (blocked) {
+          this.addLog(`${actor.name}'s 3 coins remain spent on the blocked Assassination.`, 'info');
+          this.syncAllSeats();
+          break;
+        }
+
+        if (!checkVictory(this.state) && !target.eliminated) {
           await this.terminateOneCard(target, `${target.name} ASSASSINATED by ${actor.name}`, 'Shadow Assassination succeeded');
         }
         break;
@@ -1099,6 +1247,7 @@ export class MultiplayerMatch {
 
     this.setBanner({
       icon: '🏆',
+      phase: 'MATCH OVER',
       main: `${winner ? winner.name : 'Player'} Wins!`,
       sub: 'Match complete',
       tone: 'income'

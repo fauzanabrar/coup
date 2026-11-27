@@ -10,10 +10,15 @@ import { openCardInspector } from './cardInspector.js';
 
 function renderPodBadgeHTML(playerId) {
   const badge = state.podBadges[playerId];
-  if (!badge) return '';
+  const act = state.turnAction && state.turnAction.actorId === playerId ? state.turnAction : null;
+  if (!badge && !act) return '';
+  const hideForCallout = state.calloutHiddenActorId === playerId;
+  const hideActionAttr = hideForCallout && !badge ? `data-callout-actor="${playerId}" style="opacity:0;"` : `data-callout-actor="${playerId}"`;
+  const hideBlockAttr = hideForCallout && badge?.type === 'block' ? `data-callout-actor="${playerId}" style="opacity:0;"` : '';
   return `
     <div class="pod-badge-anchor">
-      <div class="pod-status-badge b-${badge.type}">${escapeHTML(badge.text)}</div>
+      ${act ? `<div class="turn-action-pill tone-${escapeHTML(act.tone || 'neutral')}" ${hideActionAttr}>${escapeHTML(act.text)}</div>` : ''}
+      ${badge ? `<div class="pod-status-badge b-${badge.type}" ${hideBlockAttr}>${escapeHTML(badge.text)}</div>` : ''}
     </div>`;
 }
 
@@ -96,6 +101,7 @@ export function renderAllSeats(revealAllWinners = false) {
         <div class="avatar-wrap" id="avatar-wrap-${p.id}" style="${avatarBorderStyle}">
           <div class="seat-badge">${p.id}</div>
           <div class="avatar-frame">${getPlayerAvatarSVG(p.id)}</div>
+          ${isActive ? '<span class="turn-tag">TURN</span>' : ''}
           ${isTargeted ? `<div class="crosshair-overlay">${getCrosshairSVG()}</div>` : ''}
           ${p.eliminated ? `<div class="lose-badge-overlay"><span class="lose-badge-text">LOSE</span></div>` : ''}
           ${showWinnerFace ? `<div class="lose-badge-overlay"><span class="win-badge-avatar">WIN</span></div>` : ''}
@@ -140,6 +146,7 @@ export function renderAllSeats(revealAllWinners = false) {
       <div class="avatar-wrap human-avatar-wrap" id="avatar-wrap-${localPlayer.id}">
         <div class="seat-badge">${localPlayer.id}</div>
         <div class="avatar-frame">${getPlayerAvatarSVG(localPlayer.id)}</div>
+        ${isActive ? '<span class="turn-tag">TURN</span>' : ''}
         ${isTargeted ? `<div class="crosshair-overlay">${getCrosshairSVG()}</div>` : ''}
         ${localPlayer.eliminated ? `<div class="lose-badge-overlay"><span class="lose-badge-text">LOSE</span></div>` : ''}
         ${showWinnerFace ? `<div class="lose-badge-overlay"><span class="win-badge-avatar">WIN</span></div>` : ''}
@@ -189,6 +196,8 @@ export function setPodBadge(playerId, type, text) {
 
 export function clearPodBadges() {
   state.podBadges = {};
+  state.turnAction = null;
+  state.calloutHiddenActorId = null;
   state.targetMark = null;
   renderAllSeats();
 }

@@ -7,6 +7,12 @@
 import { ACTION_COSTS, MANDATORY_RAID_COINS } from '../config/actions.js';
 import { getLivingPlayers } from '../state/gameState.js';
 
+/** Official Coup 2-player rule: first player starts with 1 coin instead of 2. */
+export function getStartingCoinsForSeat(seatIndex, playerCount, firstPlayerIndex = 0) {
+  if (playerCount === 2 && seatIndex === firstPlayerIndex) return 1;
+  return 2;
+}
+
 /** Check whether a player must perform a mandatory RAID (10+ coins). */
 export function mustPerformRaid(player) {
   return Boolean(player) && player.coins >= MANDATORY_RAID_COINS;

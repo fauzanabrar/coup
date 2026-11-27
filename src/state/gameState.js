@@ -21,6 +21,8 @@ export const state = {
   logs: [],
   stats: { humanChallengesWon: 0, humanChallengesLost: 0 },
   podBadges: {}, // playerId -> { type: 'pass'|'challenge'|'block'|'chat', text }
+  turnAction: null, // { actorId, text, tone } — persists on active actor's seat during turn resolution
+  calloutHiddenActorId: null, // Temporarily hides landing pill while center callout shrinks toward player
   targetMark: null, // { playerId, label }
   activeTimer: null
 };
@@ -47,7 +49,7 @@ export function shuffleArray(arr) {
   return copy;
 }
 
-/** Build a fresh shuffled 20-card Coup deck (4 copies per role). */
+/** Build a fresh shuffled 15-card Coup deck (3 copies per role). */
 export function createShuffledDeck() {
   const deck = [];
   ROLE_ORDER.forEach(role => {
@@ -86,6 +88,8 @@ export function resetStateForNewMatch() {
     logs: [],
     stats: { humanChallengesWon: 0, humanChallengesLost: 0 },
     podBadges: {},
+    turnAction: null,
+    calloutHiddenActorId: null,
     targetMark: null,
     activeTimer: null
   });

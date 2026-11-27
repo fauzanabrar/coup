@@ -22,6 +22,7 @@ import { setActionBanner } from '../ui/banner.js';
 import {
   animateFlyingCoins,
   animateFlyingCard,
+  animateActionCallout,
   showTurnArrow,
   startTimerRing,
   stopTimer
@@ -48,7 +49,19 @@ import {
 } from './spotlightFlow.js';
 
 /**
- * Open a reaction window allowing opponents to Pass, Challenge, or Block an action.
+ * Set the persistent on-seat action tag for the current turn's actor.
+ */
+function setTurnAction(actor, text, tone) {
+  state.turnAction = actor ? { actorId: actor.id, text, tone } : null;
+  renderAllSeats();
+}
+
+/**
+ * Open a single-purpose reaction window:
+ * - Challenge window (`claimedRole` set, `canBlockRoles` empty)
+ * - Block window (`claimedRole` null, `canBlockRoles` non-empty)
+ * Separating Challenge and Block into sequential official Coup windows prevents
+ * a fast Block from cutting off another player's right to Challenge first.
  */
 async function runReactionWindow({
   actor,
@@ -56,26 +69,29 @@ async function runReactionWindow({
   claimedRole = null,
   canBlockRoles = [],
   anyoneCanBlock = false,
-  promptForHuman = ''
+  promptForHuman = '',
+  waitingText = 'Waiting for reactions...'
 }) {
   const matchId = state.matchId;
-  const responders = getLivingPlayers().filter(p => p.id !== actor.id);
+  const isBlockWindow = canBlockRoles.length > 0 && !claimedRole;
+  const responders = isBlockWindow && !anyoneCanBlock
+    ? (target && !target.eliminated && target.id !== actor.id ? [target] : [])
+    : getLivingPlayers().filter(p => p.id !== actor.id);
+
   if (responders.length === 0) return { outcome: 'PASS' };
 
   const human = responders.find(p => p.isHuman);
   const aiResponders = responders.filter(p => !p.isHuman);
+  const isFatal = Boolean(claimedRole === 'SHADOW' || blockRolesHasFatal(canBlockRoles, promptForHuman));
 
   const aiPlans = aiResponders.map(ai => {
     const isTarget = target && target.id === ai.id;
-    const canThisAiBlock = canBlockRoles.length > 0 && (anyoneCanBlock || isTarget);
-    const isFatal = Boolean(target && target.id === ai.id && claimedRole === 'SHADOW');
-
-    if (canThisAiBlock) {
-      const blockRole = aiDecideBlock(ai, canBlockRoles, isFatal);
+    if (isBlockWindow) {
+      const fatalAttack = Boolean(isTarget && canBlockRoles.includes('COUNTESS'));
+      const blockRole = aiDecideBlock(ai, canBlockRoles, fatalAttack);
       if (blockRole) return { ai, decision: 'BLOCK', role: blockRole };
-    }
-    if (claimedRole) {
-      const lastCardDanger = isFatal && getAliveCards(ai).length === 1;
+    } else if (claimedRole) {
+      const lastCardDanger = Boolean(isTarget && claimedRole === 'SHADOW' && getAliveCards(ai).length === 1);
       if (aiDecideChallenge(ai, claimedRole, isTarget, lastCardDanger)) {
         return { ai, decision: 'CHALLENGE' };
       }
@@ -88,29 +104,27 @@ async function runReactionWindow({
 
   if (human) {
     const humanIsTarget = target && target.id === 1;
-    const humanCanBlock = canBlockRoles.length > 0 && (anyoneCanBlock || humanIsTarget);
+    const humanCanBlock = isBlockWindow && (anyoneCanBlock || humanIsTarget);
     const humanCanChallenge = Boolean(claimedRole);
     const aiCancel = { cancelled: false };
 
     const runAiStagger = async () => {
       for (const plan of aiPlans) {
-        await delay(1000 + Math.random() * 500, matchId);
+        await delay(900 + Math.random() * 400, matchId);
         if (aiCancel.cancelled || state.matchId !== matchId) return;
 
         if (plan.decision === 'PASS') {
           sfx.play('pass');
-          setPodBadge(plan.ai.id, 'pass', '👍');
-        } else if (plan.decision === 'CHALLENGE' || plan.decision === 'BLOCK') {
-          if (!(humanIsTarget && plan.decision === 'BLOCK')) {
-            interruptedByAI = plan;
-            if (uiFlow.pendingHumanResolver) {
-              const resolver = uiFlow.pendingHumanResolver;
-              uiFlow.pendingHumanResolver = null;
-              stopTimer();
-              resolver({ decision: 'INTERRUPTED' });
-            }
-            return;
+          setPodBadge(plan.ai.id, 'pass', '👍 Pass');
+        } else {
+          interruptedByAI = plan;
+          if (uiFlow.pendingHumanResolver) {
+            const resolver = uiFlow.pendingHumanResolver;
+            uiFlow.pendingHumanResolver = null;
+            stopTimer();
+            resolver({ decision: 'INTERRUPTED' });
           }
+          return;
         }
       }
     };
@@ -124,26 +138,28 @@ async function runReactionWindow({
       blockRoles: canBlockRoles
     });
     aiCancel.cancelled = true;
-    renderBottomTrayWaiting('Resolving reactions...');
+    renderBottomTrayWaiting(waitingText);
+  } else {
+    renderBottomTrayWaiting(waitingText);
   }
 
   if (human && humanResult.decision === 'CHALLENGE') {
     setPodBadge(1, 'challenge', '👎 Challenge');
-    await delay(900, matchId);
+    await delay(850, matchId);
     return { outcome: 'CHALLENGE', challenger: human };
   }
   if (human && humanResult.decision === 'BLOCK') {
     return { outcome: 'BLOCK', blocker: human, blockRole: humanResult.role };
   }
   if (human && humanResult.decision === 'PASS') {
-    setPodBadge(1, 'pass', '👍');
+    setPodBadge(1, 'pass', '👍 Pass');
   }
 
   if (interruptedByAI) {
     if (interruptedByAI.decision === 'CHALLENGE') {
       sfx.play('challenge');
       setPodBadge(interruptedByAI.ai.id, 'challenge', '👎 Challenge');
-      await delay(1000, matchId);
+      await delay(950, matchId);
       return { outcome: 'CHALLENGE', challenger: interruptedByAI.ai };
     }
     if (interruptedByAI.decision === 'BLOCK') {
@@ -154,48 +170,62 @@ async function runReactionWindow({
   // Show remaining AI staggered reactions
   for (const plan of aiPlans) {
     if (state.podBadges[plan.ai.id]) continue;
-    await delay(1000 + Math.random() * 450, matchId);
+    await delay(850 + Math.random() * 350, matchId);
     if (plan.decision === 'CHALLENGE') {
       sfx.play('challenge');
       setPodBadge(plan.ai.id, 'challenge', '👎 Challenge');
-      await delay(1000, matchId);
+      await delay(950, matchId);
       return { outcome: 'CHALLENGE', challenger: plan.ai };
     }
     if (plan.decision === 'BLOCK') {
       return { outcome: 'BLOCK', blocker: plan.ai, blockRole: plan.role };
     }
     sfx.play('pass');
-    setPodBadge(plan.ai.id, 'pass', '👍');
+    setPodBadge(plan.ai.id, 'pass', '👍 Pass');
   }
 
-  await delay(750, matchId);
+  await delay(650, matchId);
   return { outcome: 'PASS' };
+}
+
+function blockRolesHasFatal(blockRoles, promptText) {
+  return blockRoles.includes('COUNTESS') || String(promptText).includes('COUNTESS');
 }
 
 /**
  * Announce a block attempt and give the table a window to challenge the blocker.
  * Returns `true` if the block succeeded, `false` if the blocker was caught bluffing.
  */
-async function resolveBlockAttempt(blocker, blockRole, blockContextText) {
+async function resolveBlockAttempt(blocker, blockRole, blockContextText, originalActor) {
   const matchId = state.matchId;
   sfx.play('block');
-  state.podBadges = {};
-  setPodBadge(blocker.id, 'block', `🛡️ ${ROLES[blockRole].name}`);
-  setActionBanner({
+  const blockedActionName = blockContextText.replace(/^Block\s+/i, '');
+  animateActionCallout({
+    actorId: blocker.id,
     icon: '🛡️',
-    main: `${blocker.name} Blocks!`,
-    sub: `Claims ${ROLES[blockRole].name} (${blockContextText})`,
+    title: `Block (${ROLES[blockRole].name})`,
+    detail: `${blocker.name} blocks ${originalActor.name}'s ${blockedActionName}`,
     tone: 'block'
   });
-  addLog(`${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText}!`, 'block');
+  state.podBadges = {};
+  setPodBadge(blocker.id, 'block', `🛡️ Block (${ROLES[blockRole].name})`);
+  setActionBanner({
+    icon: '🛡️',
+    phase: 'BLOCK DECLARED',
+    main: `${blocker.name} blocks ${originalActor.name}!`,
+    sub: `Claims ${ROLES[blockRole].name} (${blockContextText}) — Challenge or Accept?`,
+    tone: 'block'
+  });
+  addLog(`${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText} against ${originalActor.name}!`, 'block');
 
-  await delay(1800, matchId);
+  await delay(1400, matchId);
 
   const res = await runReactionWindow({
     actor: blocker,
     claimedRole: blockRole,
     canBlockRoles: [],
-    promptForHuman: `Believe Seat ${blocker.id} holds ${ROLES[blockRole].name} to block?`
+    promptForHuman: `${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText}. Challenge ${blocker.name} or Accept Block?`,
+    waitingText: `Waiting for table to Challenge or Accept ${blocker.name}'s Block...`
   });
 
   if (res.outcome === 'CHALLENGE') {
@@ -203,12 +233,14 @@ async function resolveBlockAttempt(blocker, blockRole, blockContextText) {
   }
 
   addLog(`Block by ${blocker.name} accepted.`, 'block');
-  await delay(800, matchId);
+  await delay(750, matchId);
   return true;
 }
 
 /**
- * Shared reaction + post-challenge block flow for targeted role attacks (Steal & Assassinate).
+ * Sequential official Coup reaction flow for targeted role attacks (Steal & Assassinate):
+ * 1. Action Challenge Window (any opponent can challenge claimedRole)
+ * 2. Target Block Window (only target can block if action still proceeds)
  * Returns `{ proceeds, blocked }`.
  */
 async function resolveTargetedAttackReaction({
@@ -218,44 +250,51 @@ async function resolveTargetedAttackReaction({
   challengeLabel,
   blockRoles,
   blockContextText,
-  initialPrompt,
-  postChallengePrompt,
-  isFatalAttack
+  challengePrompt,
+  blockPrompt,
+  blockBannerSub
 }) {
-  const res = await runReactionWindow({
+  const challengeRes = await runReactionWindow({
     actor,
     target,
     claimedRole,
-    canBlockRoles: blockRoles,
+    canBlockRoles: [],
     anyoneCanBlock: false,
-    promptForHuman: initialPrompt
+    promptForHuman: challengePrompt,
+    waitingText: `Step 1: Waiting for Challenge/Pass on ${actor.name}'s ${challengeLabel}...`
   });
 
   let proceeds = true;
   let blocked = false;
 
-  if (res.outcome === 'CHALLENGE') {
-    proceeds = await runChallengeSpotlight(res.challenger, actor, claimedRole, challengeLabel);
-    if (proceeds && !checkVictory(state) && !target.eliminated) {
-      if (target.isHuman) {
-        const postBlock = await promptHumanReaction({
-          promptText: postChallengePrompt,
-          canChallenge: false,
-          canBlock: true,
-          blockRoles
-        });
-        if (postBlock.decision === 'BLOCK') {
-          blocked = await resolveBlockAttempt(target, postBlock.role, blockContextText);
-        }
-      } else {
-        const aiBlockRole = aiDecideBlock(target, blockRoles, isFatalAttack);
-        if (aiBlockRole) {
-          blocked = await resolveBlockAttempt(target, aiBlockRole, blockContextText);
-        }
-      }
+  if (challengeRes.outcome === 'CHALLENGE') {
+    proceeds = await runChallengeSpotlight(challengeRes.challenger, actor, claimedRole, challengeLabel);
+  }
+
+  if (proceeds && !checkVictory(state) && !target.eliminated) {
+    state.podBadges = {};
+    setActionBanner({
+      icon: ROLES[claimedRole].icon,
+      phase: 'STEP 2: BLOCK?',
+      main: `${actor.name} → ${challengeLabel} → ${target.name}`,
+      sub: blockBannerSub,
+      tone: claimedRole === 'SHADOW' ? 'assassinate' : 'steal'
+    });
+    renderAllSeats();
+
+    const blockRes = await runReactionWindow({
+      actor,
+      target,
+      claimedRole: null,
+      canBlockRoles: blockRoles,
+      anyoneCanBlock: false,
+      promptForHuman: blockPrompt,
+      waitingText: `Step 2: Waiting for ${target.name} to Block or Accept...`
+    });
+
+    if (blockRes.outcome === 'BLOCK') {
+      blocked = await resolveBlockAttempt(blockRes.blocker, blockRes.blockRole, blockContextText, actor);
     }
-  } else if (res.outcome === 'BLOCK') {
-    blocked = await resolveBlockAttempt(res.blocker, res.blockRole, blockContextText);
   }
 
   return { proceeds, blocked };
@@ -278,34 +317,57 @@ async function promptActorForTurnAction(actor, matchId) {
         }
       });
     });
-    renderBottomTrayWaiting('Performing action...');
+    renderBottomTrayWaiting('Declaring action...');
     return action;
   }
 
   startTimerRing(actor.id, 0);
-  renderBottomTrayWaiting(`${actor.name} is thinking...`);
-  await delay(1300 + Math.random() * 400, matchId);
+  renderBottomTrayWaiting(`${actor.name}'s turn — choosing an action...`);
+  await delay(1200 + Math.random() * 400, matchId);
   stopTimer();
   return aiChooseAction(actor);
 }
 
 async function executeIncome(actor, matchId) {
-  setActionBanner({ icon: '🪙', main: 'Income +1', sub: `${actor.name} takes 1 coin`, tone: 'income' });
+  animateActionCallout({
+    actorId: actor.id,
+    icon: '🪙',
+    title: 'Income +1',
+    detail: `${actor.name} takes 1 coin (Safe)`,
+    tone: 'income'
+  });
+  setTurnAction(actor, '🪙 Income +1', 'income');
+  setActionBanner({
+    icon: '🪙',
+    phase: 'SAFE ACTION',
+    main: `${actor.name} → Income (+1)`,
+    sub: 'Unblockable & cannot be challenged',
+    tone: 'income'
+  });
   addLog(`${actor.name} takes Income (+1 coin).`, 'action');
-  await delay(500, matchId);
+  await delay(950, matchId);
   animateFlyingCoins('center', actor.id, 1);
-  await delay(900, matchId);
+  await delay(850, matchId);
   actor.coins += 1;
   renderAllSeats();
   bumpCoinCounter(actor.id);
-  await delay(950, matchId);
+  await delay(650, matchId);
 }
 
 async function executeRaid(actor, target, matchId) {
+  animateActionCallout({
+    actorId: actor.id,
+    icon: '⚔️',
+    title: 'RAID -7',
+    detail: `${actor.name} raids ${target.name} (Unblockable)`,
+    tone: 'raid'
+  });
+  setTurnAction(actor, `⚔️ RAID → ${target.name}`, 'raid');
   setActionBanner({
     icon: '⚔️',
-    main: 'Raid -7',
-    sub: `${actor.name} → ${target.name} (unblockable)`,
+    phase: 'UNBLOCKABLE',
+    main: `${actor.name} → RAID → ${target.name}`,
+    sub: 'Paid 7 coins — target must sacrifice 1 card',
     tone: 'raid'
   });
   state.targetMark = { playerId: target.id, label: 'RAID Target' };
@@ -314,52 +376,77 @@ async function executeRaid(actor, target, matchId) {
   bumpCoinCounter(actor.id);
   animateFlyingCoins(actor.id, 'center', 4);
   addLog(`${actor.name} launches a RAID (-7 coins) on ${target.name}!`, 'attack');
-  await delay(1800, matchId);
-  await terminateOneCard(target, `${target.name} RAIDED by ${actor.name}`, 'Unblockable Coup RAID');
+  await delay(1500, matchId);
+  await terminateOneCard(target, `${target.name} RAIDED by ${actor.name}`, 'Unblockable Coup RAID (-7 coins)');
 }
 
 async function executeForeignAid(actor, matchId) {
+  animateActionCallout({
+    actorId: actor.id,
+    icon: '📜',
+    title: 'Foreign Aid +2',
+    detail: `${actor.name} requests +2 coins (BARON can block)`,
+    tone: 'aid'
+  });
+  setTurnAction(actor, '📜 Foreign Aid +2', 'aid');
   setActionBanner({
     icon: '📜',
-    main: 'Foreign Aid +2',
-    sub: `${actor.name} • Blocked by BARON`,
+    phase: 'BLOCK WINDOW',
+    main: `${actor.name} → Foreign Aid (+2)`,
+    sub: `Anyone claiming BARON can block ${actor.name}`,
     tone: 'aid'
   });
   addLog(`${actor.name} requests Foreign Aid (+2 coins).`, 'action');
-  await delay(1800, matchId);
+  await delay(1400, matchId);
 
   const res = await runReactionWindow({
     actor,
     canBlockRoles: ['BARON'],
     anyoneCanBlock: true,
-    promptForHuman: 'BARON can block Foreign Aid (+2)'
+    promptForHuman: `${actor.name} requests Foreign Aid (+2). Block by claiming BARON, or Allow?`,
+    waitingText: `Waiting to see if anyone blocks ${actor.name}'s Foreign Aid...`
   });
 
   let blocked = false;
   if (res.outcome === 'BLOCK') {
-    blocked = await resolveBlockAttempt(res.blocker, 'BARON', 'Block Foreign Aid');
+    blocked = await resolveBlockAttempt(res.blocker, 'BARON', 'Block Foreign Aid', actor);
   }
 
   if (!blocked && !checkVictory(state) && !actor.eliminated) {
     animateFlyingCoins('center', actor.id, 2);
-    await delay(920, matchId);
+    await delay(900, matchId);
     actor.coins += 2;
     renderAllSeats();
     bumpCoinCounter(actor.id);
     addLog(`${actor.name} gained +2 coins from Foreign Aid.`, 'action');
-    await delay(850, matchId);
+    await delay(800, matchId);
   }
 }
 
 async function executeTax(actor, matchId) {
-  setActionBanner({ icon: '🎩', main: 'Tax +3', sub: `${actor.name} claims BARON`, tone: 'tax' });
+  animateActionCallout({
+    actorId: actor.id,
+    icon: '🎩',
+    title: 'Tax +3',
+    detail: `${actor.name} claims BARON for +3 coins`,
+    tone: 'tax'
+  });
+  setTurnAction(actor, '🎩 Tax +3 (BARON)', 'tax');
+  setActionBanner({
+    icon: '🎩',
+    phase: 'CHALLENGE WINDOW',
+    main: `${actor.name} → Tax (+3)`,
+    sub: `Claims BARON • Challenge ${actor.name} or Pass?`,
+    tone: 'tax'
+  });
   addLog(`${actor.name} claims BARON for Tax (+3 coins).`, 'action');
-  await delay(1800, matchId);
+  await delay(1400, matchId);
 
   const res = await runReactionWindow({
     actor,
     claimedRole: 'BARON',
-    promptForHuman: `Believe Seat ${actor.id} holds BARON for Tax +3?`
+    promptForHuman: `${actor.name} claims BARON for Tax (+3). Challenge or Pass?`,
+    waitingText: `Waiting for table to Challenge or Pass on ${actor.name}'s Tax...`
   });
 
   let proceeds = true;
@@ -369,24 +456,39 @@ async function executeTax(actor, matchId) {
 
   if (proceeds && !checkVictory(state) && !actor.eliminated) {
     animateFlyingCoins('center', actor.id, 3);
-    await delay(960, matchId);
+    await delay(940, matchId);
     actor.coins += 3;
     renderAllSeats();
     bumpCoinCounter(actor.id);
     addLog(`${actor.name} collected +3 coins from Tax.`, 'action');
-    await delay(850, matchId);
+    await delay(800, matchId);
   }
 }
 
 async function executeExchange(actor, matchId) {
-  setActionBanner({ icon: '✨', main: 'Exchange', sub: `${actor.name} claims MAGICIAN`, tone: 'exchange' });
+  animateActionCallout({
+    actorId: actor.id,
+    icon: '✨',
+    title: 'Exchange',
+    detail: `${actor.name} claims MAGICIAN to swap 2 cards`,
+    tone: 'exchange'
+  });
+  setTurnAction(actor, '✨ Exchange (MAGICIAN)', 'exchange');
+  setActionBanner({
+    icon: '✨',
+    phase: 'CHALLENGE WINDOW',
+    main: `${actor.name} → Exchange`,
+    sub: `Claims MAGICIAN • Challenge ${actor.name} or Pass?`,
+    tone: 'exchange'
+  });
   addLog(`${actor.name} claims MAGICIAN to Exchange cards.`, 'action');
-  await delay(1800, matchId);
+  await delay(1400, matchId);
 
   const res = await runReactionWindow({
     actor,
     claimedRole: 'MAGICIAN',
-    promptForHuman: `Believe Seat ${actor.id} holds MAGICIAN?`
+    promptForHuman: `${actor.name} claims MAGICIAN to Exchange 2 cards. Challenge or Pass?`,
+    waitingText: `Waiting for table to Challenge or Pass on ${actor.name}'s Exchange...`
   });
 
   let proceeds = true;
@@ -400,20 +502,31 @@ async function executeExchange(actor, matchId) {
 }
 
 async function executeSteal(actor, target, matchId) {
+  animateActionCallout({
+    actorId: actor.id,
+    icon: '🎭',
+    title: 'Steal +2',
+    detail: `${actor.name} steals from ${target.name} (Claims BANDITS)`,
+    tone: 'steal'
+  });
+  setTurnAction(actor, `🎭 Steal → ${target.name}`, 'steal');
   setActionBanner({
     icon: '🎭',
-    main: 'Steal +2',
-    sub: `${actor.name} → ${target.name} (BANDITS)`,
+    phase: 'STEP 1: CHALLENGE?',
+    main: `${actor.name} → Steal (+2) → ${target.name}`,
+    sub: `Claims BANDITS • Challenge ${actor.name} or Pass?`,
     tone: 'steal'
   });
   state.targetMark = { playerId: target.id, label: 'Steal Target' };
   renderAllSeats();
   addLog(`${actor.name} claims BANDITS to Steal from ${target.name}.`, 'attack');
-  await delay(1800, matchId);
+  await delay(1400, matchId);
 
-  const initialPrompt = target.isHuman
-    ? `Seat ${actor.id} is Stealing from you! Block or Challenge?`
-    : `Believe Seat ${actor.id} holds BANDITS to Steal?`;
+  const challengePrompt = target.isHuman
+    ? `Step 1/2: ${actor.name} tries to Steal from YOU (claims BANDITS). Challenge first, or Pass (you can Block next)?`
+    : `Step 1/2: ${actor.name} claims BANDITS to Steal from ${target.name}. Challenge ${actor.name} or Pass?`;
+
+  const blockPrompt = `Step 2/2: ${actor.name} is Stealing from YOU! Block with BANDITS / MAGICIAN, or Accept?`;
 
   const { proceeds, blocked } = await resolveTargetedAttackReaction({
     actor,
@@ -422,16 +535,16 @@ async function executeSteal(actor, target, matchId) {
     challengeLabel: 'Steal +2',
     blockRoles: ['BANDITS', 'MAGICIAN'],
     blockContextText: 'Block Steal',
-    initialPrompt,
-    postChallengePrompt: 'Steal still active! Block with BANDITS or MAGICIAN?',
-    isFatalAttack: false
+    challengePrompt,
+    blockPrompt,
+    blockBannerSub: `Waiting for ${target.name} to Block (BANDITS/MAGICIAN) or Accept`
   });
 
   if (proceeds && !blocked && !checkVictory(state) && !actor.eliminated && !target.eliminated) {
     const stolen = calculateStealAmount(target);
     if (stolen > 0) {
       animateFlyingCoins(target.id, actor.id, stolen);
-      await delay(940, matchId);
+      await delay(920, matchId);
       target.coins -= stolen;
       actor.coins += stolen;
       renderAllSeats();
@@ -441,17 +554,26 @@ async function executeSteal(actor, target, matchId) {
     } else {
       addLog(`${target.name} had 0 coins to steal.`, 'info');
     }
-    await delay(850, matchId);
+    await delay(800, matchId);
   }
 }
 
 async function executeAssassinate(actor, target, matchId) {
-  // Official Coup rule: 3 coins paid upfront regardless of challenge or block
+  // Paid upfront visually; refunded if invalidated by a successful Challenge, kept spent if Blocked.
   actor.coins -= 3;
+  animateActionCallout({
+    actorId: actor.id,
+    icon: '🗡️',
+    title: 'Assassinate -3',
+    detail: `${actor.name} assassinates ${target.name} (Paid 3 🪙 • SHADOW)`,
+    tone: 'assassinate'
+  });
+  setTurnAction(actor, `🗡️ Kill → ${target.name}`, 'assassinate');
   setActionBanner({
     icon: '🗡️',
-    main: 'Assassinate -3',
-    sub: `${actor.name} → ${target.name} (SHADOW)`,
+    phase: 'STEP 1: CHALLENGE?',
+    main: `${actor.name} → Assassinate → ${target.name}`,
+    sub: `Paid 3 🪙 • Claims SHADOW • Challenge ${actor.name} or Pass?`,
     tone: 'assassinate'
   });
   state.targetMark = { playerId: target.id, label: 'Assassinate!' };
@@ -459,11 +581,13 @@ async function executeAssassinate(actor, target, matchId) {
   bumpCoinCounter(actor.id);
   animateFlyingCoins(actor.id, 'center', 3);
   addLog(`${actor.name} pays 3 coins & claims SHADOW to Assassinate ${target.name}!`, 'attack');
-  await delay(1800, matchId);
+  await delay(1400, matchId);
 
-  const initialPrompt = target.isHuman
-    ? `Seat ${actor.id} is Assassinating you! Block with COUNTESS?`
-    : `Believe Seat ${actor.id} holds SHADOW to Assassinate?`;
+  const challengePrompt = target.isHuman
+    ? `Step 1/2: ${actor.name} Assassinates YOU (claims SHADOW). Challenge first, or Pass (you can Block next)?`
+    : `Step 1/2: ${actor.name} claims SHADOW to Assassinate ${target.name}. Challenge ${actor.name} or Pass?`;
+
+  const blockPrompt = `Step 2/2: Assassination incoming from ${actor.name}! Block with COUNTESS or lose 1 card?`;
 
   const { proceeds, blocked } = await resolveTargetedAttackReaction({
     actor,
@@ -472,12 +596,30 @@ async function executeAssassinate(actor, target, matchId) {
     challengeLabel: 'Assassinate -3',
     blockRoles: ['COUNTESS'],
     blockContextText: 'Block Assassinate',
-    initialPrompt,
-    postChallengePrompt: 'Assassination incoming! Block with COUNTESS?',
-    isFatalAttack: true
+    challengePrompt,
+    blockPrompt,
+    blockBannerSub: `Waiting for ${target.name} to Block (COUNTESS) or Accept`
   });
 
-  if (proceeds && !blocked && !checkVictory(state) && !target.eliminated) {
+  if (!proceeds) {
+    // Official Coup rule: coins paid for an action invalidated by a successful Challenge are returned
+    if (!actor.eliminated) {
+      actor.coins += 3;
+      animateFlyingCoins('center', actor.id, 3);
+      renderAllSeats();
+      bumpCoinCounter(actor.id);
+      addLog(`3 coins refunded to ${actor.name} (Assassinate failed by challenge).`, 'info');
+      await delay(850, matchId);
+    }
+    return;
+  }
+
+  if (blocked) {
+    addLog(`${actor.name}'s 3 coins remain spent on the blocked Assassination.`, 'info');
+    return;
+  }
+
+  if (!checkVictory(state) && !target.eliminated) {
     await terminateOneCard(target, `${target.name} ASSASSINATED by ${actor.name}`, 'Shadow Assassination succeeded');
   }
 }
@@ -497,8 +639,9 @@ async function executeTurn() {
 
   setActionBanner({
     icon: actor.isHuman ? '🎯' : '💭',
+    phase: actor.isHuman ? 'YOUR TURN' : 'OPPONENT TURN',
     main: `${actor.name}'s Turn`,
-    sub: actor.isHuman ? 'Choose an action below' : 'Thinking of a move...',
+    sub: actor.isHuman ? 'Choose an action from the dock below' : 'Thinking of a move...',
     tone: 'neutral'
   });
 
@@ -545,6 +688,7 @@ function handleMatchOver() {
 
   setActionBanner({
     icon: '🏆',
+    phase: 'MATCH OVER',
     main: humanWon ? 'VICTORY!' : `${winner ? winner.name : 'Opponent'} Wins`,
     sub: 'Match complete',
     tone: humanWon ? 'income' : 'challenge'
@@ -581,13 +725,14 @@ export async function startNewMatch() {
 
   setActionBanner({
     icon: '🃏',
+    phase: 'SETUP',
     main: 'Dealing Cards',
-    sub: '2 hidden roles per player',
+    sub: '2 hidden roles per player (15-card deck)',
     tone: 'neutral'
   });
-  renderBottomTrayWaiting('Dealing cards from 20-card deck...');
+  renderBottomTrayWaiting('Dealing cards from 15-card deck...');
   renderAllSeats();
-  addLog('New 4-player Coup match started (20-card deck).', 'info');
+  addLog('New 4-player Coup match started (15-card deck).', 'info');
 
   try {
     await delay(550, matchId);
@@ -609,6 +754,7 @@ export async function startNewMatch() {
     // Deal 2 starting coins per player
     setActionBanner({
       icon: '🪙',
+      phase: 'SETUP',
       main: 'Starting Treasury',
       sub: '2 gold coins per player',
       tone: 'income'

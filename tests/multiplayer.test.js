@@ -2,7 +2,7 @@ import { describe, test, expect } from 'bun:test';
 
 import { getVisualSlot } from '../src/state/gameState.js';
 import { CLIENT_MSG, SERVER_MSG } from '../src/network/protocol.js';
-import { sanitizeStateForViewer } from '../server/multiplayerEngine.js';
+import { sanitizeStateForViewer, MultiplayerMatch } from '../server/multiplayerEngine.js';
 import { createCoupServer } from '../server/index.js';
 
 describe('Seat rotation & state sanitization', () => {
@@ -172,13 +172,13 @@ describe('Bun WebSocket Multiplayer Integration', () => {
       expect(bobSync.state.players[0].cards[0].role).toBeNull();
       expect(bobSync.state.players[1].cards[0].role).not.toBeNull();
 
-      // 5. Player 1 performs INCOME and both see coins increase from 2 -> 3
+      // 5. In a 2-player game, first player starts with 1 coin; INCOME increases coins 1 -> 2
       ws1.send(JSON.stringify({ type: CLIENT_MSG.TURN_ACTION, actionType: 'INCOME' }));
       const updatedSync = await q2.waitFor(
-        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players[0].coins === 3,
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players[0].coins === 2,
         6000
       );
-      expect(updatedSync.state.players[0].coins).toBe(3);
+      expect(updatedSync.state.players[0].coins).toBe(2);
 
       // Clean leave
       ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
@@ -189,4 +189,134 @@ describe('Bun WebSocket Multiplayer Integration', () => {
       server.stop(true);
     }
   }, 15000);
+
+  test('separates Challenge window before Block window on targeted attacks (Steal)', async () => {
+    const server = createCoupServer(0);
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const ws1 = new WebSocket(wsUrl);
+    const ws2 = new WebSocket(wsUrl);
+    const q1 = createMessageQueue(ws1);
+    const q2 = createMessageQueue(ws2);
+
+    try {
+      await Promise.all([
+        new Promise(res => (ws1.onopen = res)),
+        new Promise(res => (ws2.onopen = res))
+      ]);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'Alice' }));
+      const joined1 = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, fillWithBots: false }));
+      await q1.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.fillWithBots === false);
+
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: joined1.roomCode, playerName: 'Bob' }));
+      await q2.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      await q1.waitFor(m => m.type === SERVER_MSG.PROMPT_TURN_ACTION, 8000);
+
+      // Alice declares STEAL targeting Bob
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.TURN_ACTION, actionType: 'STEAL', targetId: 2 }));
+
+      // Step 1: Bob MUST first get a Challenge-only prompt (canChallenge=true, canBlock=false)
+      const phase1Prompt = await q2.waitFor(m => m.type === SERVER_MSG.PROMPT_REACTION, 6000);
+      expect(phase1Prompt.canChallenge).toBe(true);
+      expect(phase1Prompt.canBlock).toBe(false);
+
+      // Bob passes Step 1 (Challenge)
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.REACTION, decision: 'PASS' }));
+
+      // Step 2: Bob then gets the Block prompt (canChallenge=false, canBlock=true)
+      const phase2Prompt = await q2.waitFor(m => m.type === SERVER_MSG.PROMPT_REACTION, 6000);
+      expect(phase2Prompt.canChallenge).toBe(false);
+      expect(phase2Prompt.canBlock).toBe(true);
+      expect(phase2Prompt.blockRoles).toEqual(['BANDITS', 'MAGICIAN']);
+
+      // Bob blocks with BANDITS; Alice accepts block
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.REACTION, decision: 'BLOCK', role: 'BANDITS' }));
+      const blockChallengePrompt = await q1.waitFor(m => m.type === SERVER_MSG.PROMPT_REACTION, 6000);
+      expect(blockChallengePrompt.canChallenge).toBe(true);
+      expect(blockChallengePrompt.canBlock).toBe(false);
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.REACTION, decision: 'PASS' }));
+
+      // Turn advances cleanly to Bob
+      const bobTurn = await q2.waitFor(m => m.type === SERVER_MSG.PROMPT_TURN_ACTION, 6000);
+      expect(bobTurn.type).toBe(SERVER_MSG.PROMPT_TURN_ACTION);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      ws1.close();
+      ws2.close();
+      server.stop(true);
+    }
+  }, 20000);
+});
+
+describe('Official Coup Assassinate coin rules', () => {
+  function setupDeterministicMatch(aliceCards, bobCards, onPrompt) {
+    const room = {
+      code: 'TST01',
+      fillWithBots: false,
+      lastMatchId: 0,
+      seats: [
+        { seatId: 1, name: 'Alice', connected: true },
+        { seatId: 2, name: 'Bob', connected: true }
+      ]
+    };
+    let match;
+    const io = {
+      sendToSeat: (seatId, type, payload) => {
+        if (type.startsWith('PROMPT_')) {
+          queueMicrotask(() => onPrompt(match, seatId, type, payload));
+        }
+      },
+      broadcast: () => {},
+      onMatchFinished: () => {}
+    };
+    match = new MultiplayerMatch(room, io);
+    match.delay = () => Promise.resolve();
+    match.state.players[0].coins = 4;
+    match.state.players[0].cards = aliceCards.map(role => ({ role, alive: true, revealed: false, ownerVisible: true }));
+    match.state.players[1].coins = 2;
+    match.state.players[1].cards = bobCards.map(role => ({ role, alive: true, revealed: false, ownerVisible: true }));
+    return match;
+  }
+
+  test('refunds 3 coins when Assassinate is invalidated by a successful Challenge', async () => {
+    const match = setupDeterministicMatch(['BARON', 'COUNTESS'], ['BARON', 'MAGICIAN'], (m, seatId, type) => {
+      if (type === SERVER_MSG.PROMPT_TURN_ACTION && seatId === 1) {
+        m.handleInput(1, { type: CLIENT_MSG.TURN_ACTION, actionType: 'ASSASSINATE', targetId: 2 });
+      } else if (type === SERVER_MSG.PROMPT_REACTION && seatId === 2) {
+        m.handleInput(2, { type: CLIENT_MSG.REACTION, decision: 'CHALLENGE' });
+      } else if (type === SERVER_MSG.PROMPT_SACRIFICE && seatId === 1) {
+        m.handleInput(1, { type: CLIENT_MSG.SACRIFICE_CHOICE, cardIndex: 0 });
+      }
+    });
+
+    await match.executeTurn();
+    expect(match.state.players[0].coins).toBe(4);
+    expect(match.state.players[0].cards.filter(c => c.alive)).toHaveLength(1);
+    expect(match.state.players[1].cards.filter(c => c.alive)).toHaveLength(2);
+  });
+
+  test('keeps 3 coins spent when Assassinate is blocked by Countess', async () => {
+    const match = setupDeterministicMatch(['SHADOW', 'BARON'], ['COUNTESS', 'MAGICIAN'], (m, seatId, type, payload) => {
+      if (type === SERVER_MSG.PROMPT_TURN_ACTION && seatId === 1) {
+        m.handleInput(1, { type: CLIENT_MSG.TURN_ACTION, actionType: 'ASSASSINATE', targetId: 2 });
+      } else if (type === SERVER_MSG.PROMPT_REACTION && seatId === 2) {
+        if (payload.canChallenge) {
+          m.handleInput(2, { type: CLIENT_MSG.REACTION, decision: 'PASS' });
+        } else if (payload.canBlock) {
+          m.handleInput(2, { type: CLIENT_MSG.REACTION, decision: 'BLOCK', role: 'COUNTESS' });
+        }
+      } else if (type === SERVER_MSG.PROMPT_REACTION && seatId === 1) {
+        m.handleInput(1, { type: CLIENT_MSG.REACTION, decision: 'PASS' });
+      }
+    });
+
+    await match.executeTurn();
+    expect(match.state.players[0].coins).toBe(1);
+    expect(match.state.players[1].cards.filter(c => c.alive)).toHaveLength(2);
+  });
 });

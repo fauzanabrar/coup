@@ -278,7 +278,7 @@ export function leaveRoom(ws, silent = false) {
     room.hostSeatId = room.seats[0].seatId;
   }
 
-  // If a match is running and a human intentionally left, convert them to an AI bot or mark disconnected
+  // If a match is running and a human intentionally left, convert them to an AI bot and resolve active prompts
   if (room.match && leavingId) {
     const player = room.match.getPlayer(leavingId);
     if (player) {
@@ -286,6 +286,7 @@ export function leaveRoom(ws, silent = false) {
       player.personality = 'cautious';
       player.connected = false;
     }
+    room.match.handlePlayerLeft(leavingId);
   }
 
   if (!silent) send(ws, SERVER_MSG.ROOM_CLOSED, { reason: 'Left room.' });

@@ -109,28 +109,28 @@
   pointer-events: none;
 }
 
-/* 3. Rock-Solid Stationary Action Info Banner (Zero Horizontal Shift) */
+/* 3. Rock-Solid Stationary Action & Phase Info Banner (Zero Horizontal Shift) */
 #action-info-banner {
   position: absolute;
   top: 10px;
   left: 50%;
   transform: translateX(-50%);
   width: 248px;
-  height: 38px;
+  min-height: 42px;
   box-sizing: border-box;
   z-index: 24;
   border-radius: 12px;
-  background: rgba(11, 17, 30, 0.88);
+  background: rgba(11, 17, 30, 0.92);
   border: 1.5px solid rgba(240, 180, 58, 0.48);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.48), inset 0 1px 1px rgba(255, 255, 255, 0.08);
   display: grid;
-  grid-template-columns: 28px 1fr;
+  grid-template-columns: 26px 1fr;
   align-items: center;
-  padding: 0 10px 0 8px;
+  padding: 4px 8px 4px 7px;
   gap: 6px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.28s ease;
+  transition: opacity 0.25s ease;
 }
 
 #action-info-banner.visible {
@@ -149,14 +149,14 @@
 #action-info-banner.tone-neutral { border-color: rgba(240, 180, 58, 0.4); }
 
 .banner-icon-slot {
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   border-radius: 8px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.09);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 14px;
+  font-size: 15px;
   line-height: 1;
   flex-shrink: 0;
 }
@@ -166,7 +166,31 @@
   display: flex;
   flex-direction: column;
   justify-content: center;
-  line-height: 1.15;
+  gap: 2px;
+}
+
+.banner-top-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.banner-phase-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.45);
+  color: #fde68a;
+  font-family: 'Fredoka', sans-serif;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .banner-line-main {
@@ -177,12 +201,14 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .banner-line-sub {
   font-size: 10px;
   font-weight: 800;
   color: #cbd5e1;
+  line-height: 1.2;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -213,8 +239,8 @@
 @keyframes drawArrow {
   0% { stroke-dashoffset: 240; opacity: 0; }
   20% { opacity: 1; }
-  82% { stroke-dashoffset: 0; opacity: 1; }
-  100% { stroke-dashoffset: 0; opacity: 0; }
+  75% { stroke-dashoffset: 0; opacity: 0.92; }
+  100% { stroke-dashoffset: 0; opacity: 0.45; }
 }
 
 /* Compact Center Deck (~38x54px) & Small Gold Coin Pile */
