@@ -150,7 +150,6 @@ export function getPlayerAvatarSVG(seatNum) {
           <path d="M34 47 Q40 52 46 47" fill="none" stroke="#be123c" stroke-width="2.2" stroke-linecap="round"/>
         </svg>`;
     case 4:
-    default:
       return `
         <svg viewBox="0 0 80 80" class="w-full h-full">
           <rect width="80" height="80" fill="#fef3c7"/>
@@ -163,6 +162,20 @@ export function getPlayerAvatarSVG(seatNum) {
           <circle cx="32" cy="38.5" r="2" fill="#0f172a"/>
           <circle cx="48" cy="38.5" r="2" fill="#0f172a"/>
           <path d="M35 49 Q41 52 46 48" fill="none" stroke="#7c2d12" stroke-width="2" stroke-linecap="round"/>
+        </svg>`;
+    case 5:
+    default:
+      return `
+        <svg viewBox="0 0 80 80" class="w-full h-full">
+          <rect width="80" height="80" fill="#ccfbf1"/>
+          <path d="M12 80 C16 58 28 52 40 52 C52 52 64 58 68 80 Z" fill="#0f766e"/>
+          <path d="M30 53 L40 66 L50 53 Z" fill="#f59e0b"/>
+          <circle cx="40" cy="39" r="18" fill="#fed7aa" stroke="#9a3412" stroke-width="2"/>
+          <path d="M18 33 L62 33 L56 20 L24 20 Z" fill="#1e293b" stroke="#0f172a" stroke-width="2"/>
+          <rect x="24" y="29" width="32" height="4" rx="2" fill="#f59e0b"/>
+          <circle cx="33" cy="40" r="2.5" fill="#0f172a"/>
+          <circle cx="47" cy="40" r="2.5" fill="#0f172a"/>
+          <path d="M34 48 Q40 52 46 47" fill="none" stroke="#7c2d12" stroke-width="2.2" stroke-linecap="round"/>
         </svg>`;
   }
 }

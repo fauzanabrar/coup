@@ -199,7 +199,8 @@ export function showTurnArrow(toPlayerId) {
     1: 'M 210 295 Q 185 352 155 402',
     2: 'M 155 255 Q 112 252 84 240',
     3: 'M 145 170 Q 110 135 84 102',
-    4: 'M 215 170 Q 250 135 276 102'
+    4: 'M 215 170 Q 250 135 276 102',
+    5: 'M 205 255 Q 248 252 276 240'
   };
   const d = paths[slot] || paths[1];
   layer.innerHTML = `<path class="turn-arrow-path" d="${d}" marker-end="url(#arrowHead)" />`;

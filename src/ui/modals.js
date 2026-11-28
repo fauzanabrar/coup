@@ -52,7 +52,7 @@ export function syncSpeedButtons() {
 export function renderRulesModal() {
   document.getElementById('rules-body').innerHTML = `
     <div class="bg-slate-900/70 p-2.5 rounded-xl border border-amber-500/30 space-y-1">
-      <div class="font-display text-xs font-bold text-amber-300">How to Play Coup</div>
+      <div class="font-display text-xs font-bold text-amber-300">How to Play Coup (2–5 Players)</div>
       <p>Start with <strong>2 hidden cards</strong> (15-card deck: 3 per role) &amp; <strong>2 coins</strong> (1st player starts with 1 coin in 2-player games). Last survivor wins!</p>
       <p>• <strong>Bluff &amp; Challenge:</strong> Claim any role action or block. Anyone can challenge <em>before</em> a block occurs — truth wins &amp; swaps the card with the deck; a bluff loses 1 card.</p>
       <p>• <strong>Assassinate Cost:</strong> Costs 3 coins upfront — <strong>refunded</strong> if caught bluffing by a challenge, <strong>lost</strong> if blocked by Countess.</p>
@@ -147,15 +147,21 @@ export function openMatchSummaryModal(humanWon, winner) {
     </div>
 
     <div class="grid grid-cols-2 gap-2.5">
-      <button id="btn-summary-close" class="react-btn react-block">View Table</button>
+      <button id="btn-summary-menu" class="react-btn react-block">Main Menu</button>
       <button id="btn-summary-replay" class="react-btn react-pass">${replayLabel}</button>
     </div>
+    <button id="btn-summary-close" class="w-full mt-2 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 font-bold text-[11px]">View Table</button>
   `;
 
   document.getElementById('summary-overlay').classList.add('active');
   document.getElementById('btn-summary-close').onclick = () => {
     sfx.play('click');
     document.getElementById('summary-overlay').classList.remove('active');
+  };
+  document.getElementById('btn-summary-menu').onclick = () => {
+    sfx.play('click');
+    document.getElementById('summary-overlay').classList.remove('active');
+    if (uiFlow.onOpenMenu) uiFlow.onOpenMenu();
   };
   document.getElementById('btn-summary-replay').onclick = () => {
     sfx.play('click');
@@ -169,6 +175,12 @@ export function bindStaticUI({ onNewMatch }) {
   uiFlow.onNewMatch = onNewMatch;
   uiFlow.onLogUpdated = renderLogList;
   bindTargetSelectionButtons();
+
+  document.getElementById('btn-home').onclick = () => {
+    sfx.play('click');
+    closePopovers();
+    if (uiFlow.onOpenMenu) uiFlow.onOpenMenu();
+  };
 
   document.getElementById('btn-settings').onclick = () => {
     sfx.play('click');

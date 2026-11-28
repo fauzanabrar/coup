@@ -161,34 +161,54 @@ class MultiplayerClient {
     this.send(CLIENT_MSG.SET_ROOM_OPTIONS, { fillWithBots });
   }
 
+  addBot(personality = null) {
+    this.send(CLIENT_MSG.ADD_BOT, { personality });
+  }
+
+  removeBot(seatId = null) {
+    this.send(CLIENT_MSG.REMOVE_BOT, { seatId });
+  }
+
+  kickPlayer(seatId) {
+    this.send(CLIENT_MSG.KICK_PLAYER, { seatId });
+  }
+
   startMatch() {
     this.send(CLIENT_MSG.START_MATCH);
   }
 
-  leaveRoom() {
+  leaveRoom(silentSwitch = false) {
     this.send(CLIENT_MSG.LEAVE_ROOM);
     this.roomCode = null;
     this.playerToken = null;
     this.lobby = null;
     this.clearSession();
+    state.mode = 'solo';
+    state.roomCode = null;
+    state.matchId += 1;
+    stopTimer();
+    closeTargetSelection();
     this.notifyLobby();
-    if (this.onSwitchToSolo) this.onSwitchToSolo();
+    if (!silentSwitch && this.onSwitchToSolo) this.onSwitchToSolo();
   }
 
   notifyLobby() {
     if (this.onLobbyChange) this.onLobbyChange();
   }
 
-  enterOnlineMode(roomCode, mySeatId) {
+  enterOnlineMode(roomCode, mySeatId, remoteMatchId = null) {
     // Bump matchId to cleanly cancel any running local Solo match loop
-    state.matchId += 1;
+    state.matchId = remoteMatchId ?? (state.matchId + 1);
     state.mode = 'online';
     state.roomCode = roomCode;
     state.mySeatId = mySeatId;
+    uiFlow.pendingHumanResolver = null;
     stopTimer();
     closeTargetSelection();
     document.getElementById('spotlight-overlay').classList.remove('active');
     document.getElementById('summary-overlay').classList.remove('active');
+    document.getElementById('lobby-overlay').classList.remove('active');
+    document.getElementById('main-menu-overlay')?.classList.remove('active');
 
     uiFlow.onSendEmote = emote => this.send(CLIENT_MSG.SEND_EMOTE, { emote });
     uiFlow.onSendChat = msg => this.send(CLIENT_MSG.SEND_CHAT, { msg });
@@ -228,16 +248,28 @@ class MultiplayerClient {
         this.playerToken = null;
         this.lobby = null;
         this.clearSession();
+        if (msg.reason && msg.reason !== 'Left room.') {
+          this.errorMsg = msg.reason;
+        }
+        state.mode = 'solo';
+        state.roomCode = null;
+        stopTimer();
+        closeTargetSelection();
         this.notifyLobby();
+        if (uiFlow.onOpenMenu && msg.reason && msg.reason !== 'Left room.') {
+          document.getElementById('lobby-overlay').classList.remove('active');
+          uiFlow.onOpenMenu();
+        }
         break;
 
       case SERVER_MSG.STATE_SYNC: {
-        if (state.mode !== 'online' || state.roomCode !== this.roomCode) {
-          this.enterOnlineMode(this.roomCode, msg.mySeatId || this.mySeatId);
-          document.getElementById('lobby-overlay').classList.remove('active');
-        }
         const s = msg.state;
+        const isNewMatch = state.mode !== 'online' || state.roomCode !== this.roomCode || state.matchId !== s.matchId;
+        if (isNewMatch) {
+          this.enterOnlineMode(this.roomCode, msg.mySeatId || this.mySeatId, s.matchId);
+        }
         state.mySeatId = msg.mySeatId || this.mySeatId;
+        state.matchId = s.matchId;
         state.deckCount = s.deckCount;
         state.players = s.players;
         state.turnIndex = s.turnIndex;

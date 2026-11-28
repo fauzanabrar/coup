@@ -52,7 +52,7 @@ export function sanitizeStateForViewer(roomState, viewerSeatId) {
   };
 }
 
-function createRoomPlayers(seatRoster, fillWithBots) {
+function createRoomPlayers(seatRoster, botRosterOrFlag = []) {
   const players = seatRoster.map(seat => ({
     id: seat.seatId,
     name: seat.name,
@@ -64,9 +64,24 @@ function createRoomPlayers(seatRoster, fillWithBots) {
     eliminated: false
   }));
 
-  if (fillWithBots) {
+  if (Array.isArray(botRosterOrFlag)) {
+    botRosterOrFlag.forEach((bot, botIdx) => {
+      if (!players.some(p => p.id === bot.seatId)) {
+        players.push({
+          id: bot.seatId,
+          name: bot.name || `Bot ${bot.seatId}`,
+          isHuman: false,
+          connected: true,
+          personality: bot.personality || AI_PERSONALITIES[botIdx % AI_PERSONALITIES.length],
+          coins: 0,
+          cards: [],
+          eliminated: false
+        });
+      }
+    });
+  } else if (botRosterOrFlag === true) {
     let botIdx = 0;
-    for (let seatId = 1; seatId <= 4; seatId++) {
+    for (let seatId = 1; seatId <= 5; seatId++) {
       if (!players.some(p => p.id === seatId)) {
         players.push({
           id: seatId,
@@ -94,7 +109,7 @@ export class MultiplayerMatch {
     this.state = {
       matchId: (room.lastMatchId || 0) + 1,
       deck: createShuffledDeck(),
-      players: createRoomPlayers(room.seats, room.fillWithBots),
+      players: createRoomPlayers(room.seats, room.bots ?? room.fillWithBots),
       turnIndex: 0,
       turnNumber: 1,
       matchOver: false,

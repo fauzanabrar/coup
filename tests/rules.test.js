@@ -42,15 +42,22 @@ test('getStartingCoinsForSeat applies 2-player 1-coin rule for first player', ()
   assert.equal(getStartingCoinsForSeat(3, 4, 0), 2);
 });
 
-test('createInitialPlayers creates 1 human and 3 AI opponents', () => {
-  const players = createInitialPlayers('Alice');
-  assert.equal(players.length, 4);
-  assert.equal(players[0].name, 'Alice');
-  assert.equal(players[0].isHuman, true);
+test('createInitialPlayers creates 1 human and 1..4 AI opponents (2-5 players)', () => {
+  const players4 = createInitialPlayers('Alice');
+  assert.equal(players4.length, 4);
+  assert.equal(players4[0].name, 'Alice');
+  assert.equal(players4[0].isHuman, true);
   assert.deepEqual(
-    players.slice(1).map(p => p.personality),
+    players4.slice(1).map(p => p.personality),
     ['bluffer', 'cautious', 'analytical']
   );
+
+  const players5 = createInitialPlayers('Alice', 5);
+  assert.equal(players5.length, 5);
+  assert.equal(players5[4].id, 5);
+
+  const players2 = createInitialPlayers('Alice', 2);
+  assert.equal(players2.length, 2);
 });
 
 test('action eligibility respects coin thresholds and mandatory Raid at 10+ coins', () => {

@@ -18,6 +18,19 @@ describe('Seat rotation & state sanitization', () => {
     expect(getVisualSlot(2, { mySeatId: 3 })).toBe(4);
   });
 
+  test('getVisualSlot rotates 5-player tables clockwise around local player', () => {
+    const fivePlayers = [{ id: 1 }, { id: 2 }, { id: 3 }, { id: 4 }, { id: 5 }];
+    expect(getVisualSlot(1, { mySeatId: 1, players: fivePlayers })).toBe(1);
+    expect(getVisualSlot(2, { mySeatId: 1, players: fivePlayers })).toBe(2);
+    expect(getVisualSlot(5, { mySeatId: 1, players: fivePlayers })).toBe(5);
+
+    expect(getVisualSlot(4, { mySeatId: 4, players: fivePlayers })).toBe(1);
+    expect(getVisualSlot(5, { mySeatId: 4, players: fivePlayers })).toBe(2);
+    expect(getVisualSlot(1, { mySeatId: 4, players: fivePlayers })).toBe(3);
+    expect(getVisualSlot(2, { mySeatId: 4, players: fivePlayers })).toBe(4);
+    expect(getVisualSlot(3, { mySeatId: 4, players: fivePlayers })).toBe(5);
+  });
+
   test('sanitizeStateForViewer hides alive opponent cards and omits deck array', () => {
     const rawState = {
       matchId: 1,
@@ -319,4 +332,78 @@ describe('Official Coup Assassinate coin rules', () => {
     expect(match.state.players[0].coins).toBe(1);
     expect(match.state.players[1].cards.filter(c => c.alive)).toHaveLength(2);
   });
+});
+
+describe('Room Lobby 2-5 Players & Host Bot Controls', () => {
+  test('host can add/remove bots up to 5 players, requires >= 2 players to start, and can start 5-player match', async () => {
+    const server = createCoupServer(0);
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const ws1 = new WebSocket(wsUrl);
+    const ws2 = new WebSocket(wsUrl);
+    const q1 = createMessageQueue(ws1);
+    const q2 = createMessageQueue(ws2);
+
+    try {
+      await Promise.all([
+        new Promise(res => (ws1.onopen = res)),
+        new Promise(res => (ws2.onopen = res))
+      ]);
+
+      // 1. Host creates room (starts with 1 human, 0 bots)
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'HostOne' }));
+      const joined1 = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(joined1.lobby.players).toHaveLength(1);
+      expect(joined1.lobby.bots).toHaveLength(0);
+      expect(joined1.lobby.maxPlayers).toBe(5);
+      expect(joined1.lobby.minPlayers).toBe(2);
+
+      // 2. Starting alone with 0 bots is rejected (< 2 players)
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      const minErr = await q1.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(minErr.message).toContain('at least 2');
+
+      // 3. Host adds 1 bot -> 2 total players; then removes it -> 1 player
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT }));
+      const afterAdd1 = await q1.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length === 1);
+      expect(afterAdd1.bots[0].seatId).toBe(2);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.REMOVE_BOT, seatId: 2 }));
+      const afterRem1 = await q1.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length === 0);
+      expect(afterRem1.bots).toHaveLength(0);
+
+      // 4. Guest 2 joins, then Host fills remaining seats with bots -> 2 humans + 3 bots = 5 players
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: joined1.roomCode, playerName: 'GuestTwo' }));
+      await q2.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, fillWithBots: true }));
+      const fullLobby = await q1.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.players.length === 2 && m.bots.length === 3
+      );
+      expect(fullLobby.bots.map(b => b.seatId)).toEqual([3, 4, 5]);
+
+      // 5. Adding a 6th player (bot) is rejected
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT }));
+      const maxErr = await q1.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(maxErr.message).toContain('5');
+
+      // 6. Start 5-player match and verify 5 players dealt 2 cards each (5 cards left in 15-card deck)
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      const fivePlayerSync = await q1.waitFor(
+        m =>
+          m.type === SERVER_MSG.STATE_SYNC &&
+          m.state.players.length === 5 &&
+          m.state.players.every(p => p.cards.length === 2),
+        8000
+      );
+      expect(fivePlayerSync.state.players).toHaveLength(5);
+      expect(fivePlayerSync.state.deckCount).toBe(5);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      ws1.close();
+      ws2.close();
+      server.stop(true);
+    }
+  }, 20000);
 });

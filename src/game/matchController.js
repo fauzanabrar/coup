@@ -15,7 +15,7 @@ import {
   addLog,
   escapeHTML
 } from '../state/gameState.js';
-import { checkVictory, advanceTurn, calculateStealAmount } from './rules.js';
+import { checkVictory, advanceTurn, calculateStealAmount, getStartingCoinsForSeat } from './rules.js';
 import { aiChooseAction, aiChooseBestTarget, aiDecideChallenge, aiDecideBlock } from '../ai/aiEngine.js';
 import { sfx } from '../audio/soundEngine.js';
 import { setActionBanner } from '../ui/banner.js';
@@ -711,17 +711,21 @@ function handleMatchOver() {
   };
 }
 
+let lastSoloPlayerCount = 4;
+
 /**
- * Start a fresh 4-player Coup match with animated dealing and turn loop.
+ * Start a fresh 2-5 player Solo Coup match with animated dealing and turn loop.
  */
-export async function startNewMatch() {
+export async function startNewMatch(totalPlayers = lastSoloPlayerCount) {
+  lastSoloPlayerCount = Math.min(5, Math.max(2, Number(totalPlayers) || 4));
   stopTimer();
   hideSpotlight();
   closeTargetSelection();
   document.getElementById('summary-overlay').classList.remove('active');
   document.getElementById('settings-overlay').classList.remove('active');
+  document.getElementById('main-menu-overlay')?.classList.remove('active');
 
-  const matchId = resetStateForNewMatch();
+  const matchId = resetStateForNewMatch(lastSoloPlayerCount);
 
   setActionBanner({
     icon: '🃏',
@@ -732,11 +736,11 @@ export async function startNewMatch() {
   });
   renderBottomTrayWaiting('Dealing cards from 15-card deck...');
   renderAllSeats();
-  addLog('New 4-player Coup match started (15-card deck).', 'info');
+  addLog(`New ${state.players.length}-player Solo Coup match started (15-card deck).`, 'info');
 
   try {
     await delay(550, matchId);
-    const dealOrder = [2, 3, 4, 1];
+    const dealOrder = [...state.players.filter(p => p.id !== 1).map(p => p.id), 1];
 
     // Deal 2 hidden cards per player
     for (let round = 0; round < 2; round++) {
@@ -751,20 +755,22 @@ export async function startNewMatch() {
     }
     await delay(550, matchId);
 
-    // Deal 2 starting coins per player
+    // Deal starting coins (2P rule: 1st player starts with 1 coin; 3-5P: 2 coins each)
+    const isTwoPlayer = state.players.length === 2;
     setActionBanner({
       icon: '🪙',
       phase: 'SETUP',
       main: 'Starting Treasury',
-      sub: '2 gold coins per player',
+      sub: isTwoPlayer ? '1 coin for 1st player, 2 for 2nd (2P rule)' : '2 gold coins per player',
       tone: 'income'
     });
-    for (const pid of dealOrder) {
-      const p = getPlayer(pid);
-      animateFlyingCoins('center', pid, 2);
-      p.coins = 2;
+    for (let idx = 0; idx < state.players.length; idx++) {
+      const p = state.players[idx];
+      const startCoins = getStartingCoinsForSeat(idx, state.players.length, 0);
+      animateFlyingCoins('center', p.id, startCoins);
+      p.coins = startCoins;
       renderAllSeats();
-      bumpCoinCounter(pid);
+      bumpCoinCounter(p.id);
       await delay(320, matchId);
     }
     await delay(650, matchId);

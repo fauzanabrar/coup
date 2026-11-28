@@ -120,8 +120,8 @@ export function renderAllSeats(revealAllWinners = false) {
       seatEl.onclick = isSelectable && uiFlow.onSelectTarget ? () => uiFlow.onSelectTarget(p.id) : null;
     });
 
-  // Hide empty opponent slots (for 2-player or 3-player online rooms)
-  [2, 3, 4].forEach(slot => {
+  // Hide empty opponent slots (for 2, 3, or 4-player tables)
+  [2, 3, 4, 5].forEach(slot => {
     if (!usedSlots.has(slot)) {
       const seatEl = document.getElementById(`seat-${slot}`);
       if (seatEl) {

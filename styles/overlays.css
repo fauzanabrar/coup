@@ -37,6 +37,10 @@
   animation: fadeIn 0.24s ease;
 }
 
+#main-menu-overlay {
+  z-index: 58;
+}
+
 @keyframes fadeIn {
   from { opacity: 0; }
   to { opacity: 1; }

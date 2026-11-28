@@ -33,6 +33,7 @@ export const uiFlow = {
   targetSelectionCtx: null,
   onSelectTarget: null,
   onNewMatch: null,
+  onOpenMenu: null,
   onLogUpdated: null,
   onSendEmote: null,
   onSendChat: null,
@@ -60,18 +61,35 @@ export function createShuffledDeck() {
   return shuffleArray(deck);
 }
 
-/** Create the 4 initial seats for Solo mode (1 human + 3 AI personalities). */
-export function createInitialPlayers(playerName = settings.playerName) {
-  return [
-    { id: 1, name: playerName || 'Player 064', isHuman: true, personality: 'human', coins: 0, cards: [], eliminated: false },
-    { id: 2, name: 'Player 09848', isHuman: false, personality: 'bluffer', coins: 0, cards: [], eliminated: false },
-    { id: 3, name: 'Player 09815', isHuman: false, personality: 'cautious', coins: 0, cards: [], eliminated: false },
-    { id: 4, name: 'Player 09844', isHuman: false, personality: 'analytical', coins: 0, cards: [], eliminated: false }
+/** Create initial seats for Solo mode (1 human + 1..4 AI personalities, max 5 players). */
+export function createInitialPlayers(playerName = settings.playerName, totalPlayers = 4) {
+  const count = Math.min(5, Math.max(2, Number(totalPlayers) || 4));
+  const aiRoster = [
+    { name: 'Player 09848', personality: 'bluffer' },
+    { name: 'Player 09815', personality: 'cautious' },
+    { name: 'Player 09844', personality: 'analytical' },
+    { name: 'Player 09852', personality: 'bluffer' }
   ];
+
+  const players = [
+    { id: 1, name: playerName || 'Player 064', isHuman: true, personality: 'human', coins: 0, cards: [], eliminated: false }
+  ];
+  for (let i = 0; i < count - 1; i++) {
+    players.push({
+      id: i + 2,
+      name: aiRoster[i].name,
+      isHuman: false,
+      personality: aiRoster[i].personality,
+      coins: 0,
+      cards: [],
+      eliminated: false
+    });
+  }
+  return players;
 }
 
 /** Reset the shared state object for a brand-new Solo match and return the new matchId. */
-export function resetStateForNewMatch() {
+export function resetStateForNewMatch(totalPlayers = 4) {
   const matchId = state.matchId + 1;
   Object.assign(state, {
     mode: 'solo',
@@ -80,7 +98,7 @@ export function resetStateForNewMatch() {
     matchId,
     deck: createShuffledDeck(),
     deckCount: null,
-    players: createInitialPlayers(),
+    players: createInitialPlayers(settings.playerName, totalPlayers),
     turnIndex: 0,
     turnNumber: 1,
     matchOver: false,
@@ -97,11 +115,19 @@ export function resetStateForNewMatch() {
 }
 
 /**
- * Map a logical table seat ID (1..4) to a visual UI slot (1..4),
+ * Map a logical table seat ID (1..5) to a visual UI slot (1..5),
  * rotating the table so the local player (`mySeatId`) always sits at slot 1 (bottom HUD).
  */
 export function getVisualSlot(playerId, gameState = state) {
   const myId = gameState.mySeatId || 1;
+  const players = gameState.players;
+  if (Array.isArray(players) && players.length >= 2) {
+    const myIdx = players.findIndex(p => p.id === myId);
+    const targetIdx = players.findIndex(p => p.id === playerId);
+    if (myIdx !== -1 && targetIdx !== -1) {
+      return ((targetIdx - myIdx + players.length) % players.length) + 1;
+    }
+  }
   return ((playerId - myId + 4) % 4) + 1;
 }
 

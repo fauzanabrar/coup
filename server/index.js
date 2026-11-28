@@ -11,6 +11,9 @@ import {
   joinRoom,
   reconnectToRoom,
   setRoomOptions,
+  addBotToRoom,
+  removeBotFromRoom,
+  kickPlayerFromRoom,
   startRoomMatch,
   leaveRoom,
   handleDisconnect,
@@ -119,6 +122,15 @@ export function createCoupServer(port = PORT) {
             break;
           case CLIENT_MSG.SET_ROOM_OPTIONS:
             setRoomOptions(ws, msg);
+            break;
+          case CLIENT_MSG.ADD_BOT:
+            addBotToRoom(ws, msg.personality);
+            break;
+          case CLIENT_MSG.REMOVE_BOT:
+            removeBotFromRoom(ws, msg.seatId);
+            break;
+          case CLIENT_MSG.KICK_PLAYER:
+            kickPlayerFromRoom(ws, msg.seatId);
             break;
           case CLIENT_MSG.START_MATCH:
             startRoomMatch(ws);
