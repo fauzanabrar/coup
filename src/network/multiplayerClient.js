@@ -46,7 +46,12 @@ class MultiplayerClient {
     this.playerToken = null;
     this.lobby = null;
     this.errorMsg = '';
+    this.showingBoardLobby = false;
+    this.quickPlayTargetAt = 0;
+    this.quickPlayTotalMs = 10000;
     this.onLobbyChange = null;
+    this.onBoardLobbyRender = null;
+    this.onMainMenuRefresh = null;
     this.onSwitchToSolo = null;
   }
 
@@ -142,6 +147,22 @@ class MultiplayerClient {
     this.send(CLIENT_MSG.CREATE_ROOM, { playerName });
   }
 
+  async quickPlay(playerName) {
+    this.errorMsg = '';
+    await this.connect();
+    this.send(CLIENT_MSG.QUICK_PLAY, { playerName });
+  }
+
+  syncQuickPlayClock(lobby) {
+    if (lobby?.quickPlayActive) {
+      const remaining = Number(lobby.quickPlayRemainingMs) || 0;
+      this.quickPlayTotalMs = Number(lobby.quickPlayTotalMs) || 10000;
+      this.quickPlayTargetAt = Date.now() + remaining;
+    } else {
+      this.quickPlayTargetAt = 0;
+    }
+  }
+
   async joinRoom(roomCode, playerName) {
     this.errorMsg = '';
     await this.connect();
@@ -161,8 +182,8 @@ class MultiplayerClient {
     this.send(CLIENT_MSG.SET_ROOM_OPTIONS, { fillWithBots });
   }
 
-  addBot(personality = null) {
-    this.send(CLIENT_MSG.ADD_BOT, { personality });
+  addBot(personality = null, seatId = null) {
+    this.send(CLIENT_MSG.ADD_BOT, { personality, seatId });
   }
 
   removeBot(seatId = null) {
@@ -182,22 +203,73 @@ class MultiplayerClient {
     this.roomCode = null;
     this.playerToken = null;
     this.lobby = null;
+    this.showingBoardLobby = false;
+    this.quickPlayTargetAt = 0;
     this.clearSession();
     state.mode = 'solo';
     state.roomCode = null;
+    state.players = [];
     state.matchId += 1;
     stopTimer();
     closeTargetSelection();
+    const centerHub = document.getElementById('center-hub');
+    if (centerHub) centerHub.style.display = '';
+    document.getElementById('lobby-center-card')?.classList.add('hidden');
     this.notifyLobby();
     if (!silentSwitch && this.onSwitchToSolo) this.onSwitchToSolo();
   }
 
   notifyLobby() {
     if (this.onLobbyChange) this.onLobbyChange();
+    if (this.showingBoardLobby && this.onBoardLobbyRender) this.onBoardLobbyRender();
+    if (this.onMainMenuRefresh && document.getElementById('main-menu-overlay')?.classList.contains('active')) {
+      this.onMainMenuRefresh();
+    }
+  }
+
+  openBoardLobby() {
+    if (!this.roomCode || !this.lobby) return false;
+    this.showingBoardLobby = true;
+    this.errorMsg = '';
+
+    state.mode = 'online';
+    state.roomCode = this.roomCode;
+    state.mySeatId = this.mySeatId;
+    state.players = [];
+    state.matchOver = false;
+    state.winnerId = null;
+    state.podBadges = {};
+    state.turnAction = null;
+    state.calloutHiddenActorId = null;
+    state.targetMark = null;
+    state.deckCount = 15;
+    state.turnNumber = 1;
+    state.logs = [];
+    uiFlow.pendingHumanResolver = null;
+
+    stopTimer();
+    closeTargetSelection();
+    const arrowLayer = document.getElementById('turn-arrow-layer');
+    if (arrowLayer) arrowLayer.innerHTML = '';
+    const fxLayer = document.getElementById('fx-layer');
+    if (fxLayer) fxLayer.innerHTML = '';
+
+    document.getElementById('spotlight-overlay')?.classList.remove('active');
+    document.getElementById('summary-overlay')?.classList.remove('active');
+    document.getElementById('lobby-overlay')?.classList.remove('active');
+    document.getElementById('main-menu-overlay')?.classList.remove('active');
+
+    uiFlow.onSendEmote = emote => this.send(CLIENT_MSG.SEND_EMOTE, { emote });
+    uiFlow.onSendChat = msg => this.send(CLIENT_MSG.SEND_CHAT, { msg });
+
+    if (this.onBoardLobbyRender) this.onBoardLobbyRender();
+    return true;
   }
 
   enterOnlineMode(roomCode, mySeatId, remoteMatchId = null) {
     // Bump matchId to cleanly cancel any running local Solo match loop
+    this.showingBoardLobby = false;
+    this.quickPlayTargetAt = 0;
     state.matchId = remoteMatchId ?? (state.matchId + 1);
     state.mode = 'online';
     state.roomCode = roomCode;
@@ -209,6 +281,9 @@ class MultiplayerClient {
     document.getElementById('summary-overlay').classList.remove('active');
     document.getElementById('lobby-overlay').classList.remove('active');
     document.getElementById('main-menu-overlay')?.classList.remove('active');
+    const centerHub = document.getElementById('center-hub');
+    if (centerHub) centerHub.style.display = '';
+    document.getElementById('lobby-center-card')?.classList.add('hidden');
 
     uiFlow.onSendEmote = emote => this.send(CLIENT_MSG.SEND_EMOTE, { emote });
     uiFlow.onSendChat = msg => this.send(CLIENT_MSG.SEND_CHAT, { msg });
@@ -229,13 +304,22 @@ class MultiplayerClient {
         this.mySeatId = msg.mySeatId;
         this.playerToken = msg.playerToken;
         this.lobby = msg.lobby;
+        this.syncQuickPlayClock(msg.lobby);
         this.errorMsg = '';
         this.saveSession(msg.roomCode, msg.playerToken);
+        if (!msg.lobby?.inMatch) {
+          this.openBoardLobby();
+        } else {
+          this.showingBoardLobby = false;
+          document.getElementById('lobby-overlay')?.classList.remove('active');
+          document.getElementById('main-menu-overlay')?.classList.remove('active');
+        }
         this.notifyLobby();
         break;
 
       case SERVER_MSG.LOBBY_UPDATE:
         this.lobby = msg;
+        this.syncQuickPlayClock(msg);
         if (this.lobby?.players) {
           const me = this.lobby.players.find(p => p.seatId === this.mySeatId);
           if (me) settings.playerName = me.name;
@@ -244,17 +328,26 @@ class MultiplayerClient {
         break;
 
       case SERVER_MSG.ROOM_CLOSED:
+        if (msg.reason === 'Left room.' && !this.roomCode) {
+          break;
+        }
         this.roomCode = null;
         this.playerToken = null;
         this.lobby = null;
+        this.showingBoardLobby = false;
+        this.quickPlayTargetAt = 0;
         this.clearSession();
         if (msg.reason && msg.reason !== 'Left room.') {
           this.errorMsg = msg.reason;
         }
         state.mode = 'solo';
         state.roomCode = null;
+        state.players = [];
         stopTimer();
         closeTargetSelection();
+        const ch = document.getElementById('center-hub');
+        if (ch) ch.style.display = '';
+        document.getElementById('lobby-center-card')?.classList.add('hidden');
         this.notifyLobby();
         if (uiFlow.onOpenMenu && msg.reason && msg.reason !== 'Left room.') {
           document.getElementById('lobby-overlay').classList.remove('active');
@@ -264,7 +357,11 @@ class MultiplayerClient {
 
       case SERVER_MSG.STATE_SYNC: {
         const s = msg.state;
-        const isNewMatch = state.mode !== 'online' || state.roomCode !== this.roomCode || state.matchId !== s.matchId;
+        const isNewMatch =
+          this.showingBoardLobby ||
+          state.mode !== 'online' ||
+          state.roomCode !== this.roomCode ||
+          state.matchId !== s.matchId;
         if (isNewMatch) {
           this.enterOnlineMode(this.roomCode, msg.mySeatId || this.mySeatId, s.matchId);
         }
@@ -652,7 +749,7 @@ class MultiplayerClient {
     };
     document.getElementById('btn-end-lobby').onclick = () => {
       sfx.play('click');
-      if (uiFlow.onOpenLobby) uiFlow.onOpenLobby();
+      this.openBoardLobby();
     };
   }
 }

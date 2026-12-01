@@ -117,16 +117,17 @@ export function resetStateForNewMatch(totalPlayers = 4) {
 /**
  * Map a logical table seat ID (1..5) to a visual UI slot (1..5),
  * rotating the table so the local player (`mySeatId`) always sits at slot 1 (bottom HUD).
+ * Online / sparse 5-seat rooms preserve exact seat positions chosen in the board lobby.
  */
 export function getVisualSlot(playerId, gameState = state) {
   const myId = gameState.mySeatId || 1;
   const players = gameState.players;
-  if (Array.isArray(players) && players.length >= 2) {
-    const myIdx = players.findIndex(p => p.id === myId);
-    const targetIdx = players.findIndex(p => p.id === playerId);
-    if (myIdx !== -1 && targetIdx !== -1) {
-      return ((targetIdx - myIdx + players.length) % players.length) + 1;
-    }
+  const usesFiveSeatRing =
+    gameState?.mode === 'online' ||
+    (Array.isArray(players) && (players.length === 5 || players.some(p => p.id > 4 || p.id !== players.indexOf(p) + 1)));
+
+  if (usesFiveSeatRing) {
+    return ((playerId - myId + 5) % 5) + 1;
   }
   return ((playerId - myId + 4) % 4) + 1;
 }

@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { CLIENT_MSG, SERVER_MSG } from '../src/network/protocol.js';
 import {
   createRoom,
+  quickPlay,
   joinRoom,
   reconnectToRoom,
   setRoomOptions,
@@ -65,15 +66,16 @@ async function serveStaticFile(pathname) {
   }
 
   const ext = path.extname(resolved).toLowerCase();
+  const noCacheExts = new Set(['.html', '.js', '.css']);
   return new Response(file, {
     headers: {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=300'
+      'Cache-Control': noCacheExts.has(ext) ? 'no-cache' : 'public, max-age=300'
     }
   });
 }
 
-export function createCoupServer(port = PORT) {
+export function createCoupServer(port = PORT, options = {}) {
   return Bun.serve({
     port,
     async fetch(req, server) {
@@ -114,6 +116,12 @@ export function createCoupServer(port = PORT) {
           case CLIENT_MSG.CREATE_ROOM:
             createRoom(ws, msg.playerName);
             break;
+          case CLIENT_MSG.QUICK_PLAY:
+            quickPlay(ws, msg.playerName, {
+              waitMs: options.quickPlayWaitMs,
+              revealMs: options.quickPlayRevealMs
+            });
+            break;
           case CLIENT_MSG.JOIN_ROOM:
             joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken);
             break;
@@ -124,7 +132,7 @@ export function createCoupServer(port = PORT) {
             setRoomOptions(ws, msg);
             break;
           case CLIENT_MSG.ADD_BOT:
-            addBotToRoom(ws, msg.personality);
+            addBotToRoom(ws, msg.personality, msg.seatId);
             break;
           case CLIENT_MSG.REMOVE_BOT:
             removeBotFromRoom(ws, msg.seatId);

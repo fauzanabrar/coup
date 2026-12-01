@@ -724,6 +724,9 @@ export async function startNewMatch(totalPlayers = lastSoloPlayerCount) {
   document.getElementById('summary-overlay').classList.remove('active');
   document.getElementById('settings-overlay').classList.remove('active');
   document.getElementById('main-menu-overlay')?.classList.remove('active');
+  const centerHub = document.getElementById('center-hub');
+  if (centerHub) centerHub.style.display = '';
+  document.getElementById('lobby-center-card')?.classList.add('hidden');
 
   const matchId = resetStateForNewMatch(lastSoloPlayerCount);
 

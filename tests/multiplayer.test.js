@@ -1,8 +1,9 @@
 import { describe, test, expect } from 'bun:test';
 
 import { getVisualSlot } from '../src/state/gameState.js';
-import { CLIENT_MSG, SERVER_MSG } from '../src/network/protocol.js';
+import { CLIENT_MSG, SERVER_MSG, ROOM_CONFIG } from '../src/network/protocol.js';
 import { sanitizeStateForViewer, MultiplayerMatch } from '../server/multiplayerEngine.js';
+import { clearAllRooms } from '../server/roomManager.js';
 import { createCoupServer } from '../server/index.js';
 
 describe('Seat rotation & state sanitization', () => {
@@ -29,6 +30,17 @@ describe('Seat rotation & state sanitization', () => {
     expect(getVisualSlot(1, { mySeatId: 4, players: fivePlayers })).toBe(3);
     expect(getVisualSlot(2, { mySeatId: 4, players: fivePlayers })).toBe(4);
     expect(getVisualSlot(3, { mySeatId: 4, players: fivePlayers })).toBe(5);
+  });
+
+  test('getVisualSlot preserves sparse seat positions picked in the board lobby', () => {
+    const sparsePlayers = [{ id: 1 }, { id: 4 }];
+    expect(getVisualSlot(1, { mode: 'online', mySeatId: 1, players: sparsePlayers })).toBe(1);
+    expect(getVisualSlot(4, { mode: 'online', mySeatId: 1, players: sparsePlayers })).toBe(4);
+
+    const sparseFromSeat4 = [{ id: 1 }, { id: 4 }, { id: 5 }];
+    expect(getVisualSlot(4, { mode: 'online', mySeatId: 4, players: sparseFromSeat4 })).toBe(1);
+    expect(getVisualSlot(5, { mode: 'online', mySeatId: 4, players: sparseFromSeat4 })).toBe(2);
+    expect(getVisualSlot(1, { mode: 'online', mySeatId: 4, players: sparseFromSeat4 })).toBe(3);
   });
 
   test('sanitizeStateForViewer hides alive opponent cards and omits deck array', () => {
@@ -362,12 +374,12 @@ describe('Room Lobby 2-5 Players & Host Bot Controls', () => {
       const minErr = await q1.waitFor(m => m.type === SERVER_MSG.ERROR);
       expect(minErr.message).toContain('at least 2');
 
-      // 3. Host adds 1 bot -> 2 total players; then removes it -> 1 player
-      ws1.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT }));
+      // 3. Host adds 1 bot at explicit seatId 4 -> bot sits at seat 4; then removes it
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT, seatId: 4 }));
       const afterAdd1 = await q1.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length === 1);
-      expect(afterAdd1.bots[0].seatId).toBe(2);
+      expect(afterAdd1.bots[0].seatId).toBe(4);
 
-      ws1.send(JSON.stringify({ type: CLIENT_MSG.REMOVE_BOT, seatId: 2 }));
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.REMOVE_BOT, seatId: 4 }));
       const afterRem1 = await q1.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length === 0);
       expect(afterRem1.bots).toHaveLength(0);
 
@@ -406,4 +418,122 @@ describe('Room Lobby 2-5 Players & Host Bot Controls', () => {
       server.stop(true);
     }
   }, 20000);
+});
+
+describe('Quick Play Matchmaking Queue', () => {
+  test('default quick play wait timeout is 10 seconds', () => {
+    expect(ROOM_CONFIG.QUICK_PLAY_WAIT_MS).toBe(10000);
+  });
+
+  test('fills with random bots (1-4) and starts match when no other player joins', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { quickPlayWaitMs: 220, quickPlayRevealMs: 60 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const ws1 = new WebSocket(wsUrl);
+    const q1 = createMessageQueue(ws1);
+
+    try {
+      await new Promise(res => (ws1.onopen = res));
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'SoloQuick' }));
+      const joined = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(joined.lobby.isQuickPlay).toBe(true);
+      expect(joined.lobby.quickPlayActive).toBe(true);
+      expect(joined.lobby.quickPlayTotalMs).toBe(220);
+      expect(joined.lobby.players).toHaveLength(1);
+      expect(joined.lobby.bots).toHaveLength(0);
+
+      const botFillUpdate = await q1.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length >= 1 && m.bots.length <= 4,
+        4000
+      );
+      expect(botFillUpdate.bots.length).toBeGreaterThanOrEqual(1);
+      expect(botFillUpdate.bots.length).toBeLessThanOrEqual(4);
+
+      const sync = await q1.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length >= 2 && m.state.players[0].cards.length === 2,
+        6000
+      );
+      expect(sync.state.players.length).toBe(1 + botFillUpdate.bots.length);
+      expect(sync.state.players.filter(p => p.isHuman)).toHaveLength(1);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      ws1.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('matches two players who click Quick Play within the wait window without adding bots', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { quickPlayWaitMs: 350, quickPlayRevealMs: 60 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const ws1 = new WebSocket(wsUrl);
+    const ws2 = new WebSocket(wsUrl);
+    const q1 = createMessageQueue(ws1);
+    const q2 = createMessageQueue(ws2);
+
+    try {
+      await Promise.all([
+        new Promise(res => (ws1.onopen = res)),
+        new Promise(res => (ws2.onopen = res))
+      ]);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickOne' }));
+      const j1 = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickTwo' }));
+      const j2 = await q2.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(j2.roomCode).toBe(j1.roomCode);
+      expect(j2.mySeatId).toBe(2);
+
+      const sync1 = await q1.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 2 && m.state.players[0].cards.length === 2,
+        6000
+      );
+      expect(sync1.state.players.every(p => p.isHuman)).toBe(true);
+
+      const sync2 = await q2.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 2 && m.state.players[1].cards.length === 2,
+        6000
+      );
+      expect(sync2.state.players.every(p => p.isHuman)).toBe(true);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      ws1.close();
+      ws2.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('cancelling Quick Play cleans up the queue cleanly without starting a phantom match', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { quickPlayWaitMs: 250, quickPlayRevealMs: 50 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const ws1 = new WebSocket(wsUrl);
+    const q1 = createMessageQueue(ws1);
+
+    try {
+      await new Promise(res => (ws1.onopen = res));
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'Quitter' }));
+      await q1.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      const closed = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_CLOSED);
+      expect(closed.reason).toBe('Left room.');
+
+      await new Promise(res => setTimeout(res, 360));
+      const health = await fetch(`http://127.0.0.1:${server.port}/health`).then(r => r.json());
+      expect(health.rooms).toBe(0);
+    } finally {
+      ws1.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 10000);
 });

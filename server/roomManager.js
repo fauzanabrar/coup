@@ -40,12 +40,21 @@ function sanitizeName(name, fallback) {
 }
 
 function buildLobbyPayload(room) {
+  const quickPlayTotalMs = room.quickPlayWaitMs || ROOM_CONFIG.QUICK_PLAY_WAIT_MS;
+  const quickPlayRemainingMs = room.quickPlayDeadline
+    ? Math.max(0, room.quickPlayDeadline - Date.now())
+    : 0;
+
   return {
     roomCode: room.code,
     hostSeatId: room.hostSeatId,
     maxPlayers: ROOM_CONFIG.MAX_PLAYERS,
     minPlayers: ROOM_CONFIG.MIN_TOTAL_PLAYERS_TO_START,
     fillWithBots: room.bots.length > 0,
+    isQuickPlay: Boolean(room.isQuickPlay),
+    quickPlayActive: Boolean(room.isQuickPlay && !room.match),
+    quickPlayRemainingMs,
+    quickPlayTotalMs,
     inMatch: Boolean(room.match && !room.match.state.matchOver),
     players: room.seats.map(s => ({
       seatId: s.seatId,
@@ -61,13 +70,49 @@ function buildLobbyPayload(room) {
   };
 }
 
-function getNextOpenSeatId(room) {
+function clearQuickPlayTimers(room) {
+  if (!room) return;
+  if (room.quickPlayTimer) {
+    clearTimeout(room.quickPlayTimer);
+    room.quickPlayTimer = null;
+  }
+  if (room.quickPlayLaunchTimer) {
+    clearTimeout(room.quickPlayLaunchTimer);
+    room.quickPlayLaunchTimer = null;
+  }
+  room.quickPlayDeadline = null;
+}
+
+function getOpenSeatIds(room) {
   const usedIds = new Set([
     ...room.seats.map(s => s.seatId),
     ...room.bots.map(b => b.seatId)
   ]);
+  const open = [];
   for (let id = 1; id <= ROOM_CONFIG.MAX_PLAYERS; id++) {
-    if (!usedIds.has(id)) return id;
+    if (!usedIds.has(id)) open.push(id);
+  }
+  return open;
+}
+
+function getNextOpenSeatId(room) {
+  return getOpenSeatIds(room)[0] ?? null;
+}
+
+function findOpenQuickPlayRoom() {
+  const now = Date.now();
+  for (const room of rooms.values()) {
+    if (
+      room.isQuickPlay &&
+      !room.match &&
+      room.quickPlayTimer &&
+      room.quickPlayDeadline &&
+      now < room.quickPlayDeadline &&
+      room.seats.some(s => s.connected) &&
+      room.seats.length < ROOM_CONFIG.MAX_PLAYERS
+    ) {
+      return room;
+    }
   }
   return null;
 }
@@ -117,6 +162,10 @@ export function createRoom(ws, playerName) {
   const room = {
     code,
     hostSeatId: 1,
+    isQuickPlay: false,
+    quickPlayTimer: null,
+    quickPlayLaunchTimer: null,
+    quickPlayDeadline: null,
     fillWithBots: false,
     seats: [seat],
     bots: [],
@@ -155,6 +204,11 @@ export function joinRoom(ws, rawCode, playerName, existingToken = null) {
 
   if (room.match && !room.match.state.matchOver) {
     send(ws, SERVER_MSG.ERROR, { message: 'Match already in progress in this room.' });
+    return;
+  }
+
+  if (room.isQuickPlay && !room.match) {
+    send(ws, SERVER_MSG.ERROR, { message: 'This room is a Quick Play matchmaking queue.' });
     return;
   }
 
@@ -236,9 +290,179 @@ export function reconnectToRoom(ws, rawCode, token) {
   attachReconnectedSeat(ws, room, seat);
 }
 
+function launchMatch(room) {
+  if (!room || room.seats.length === 0) return;
+  clearQuickPlayTimers(room);
+  room.isQuickPlay = false;
+
+  if (room.match) {
+    room.match.cancel();
+  }
+
+  const match = new MultiplayerMatch(room, {
+    sendToSeat: (seatId, type, payload) => {
+      const targetSeat = room.seats.find(s => s.seatId === seatId);
+      if (targetSeat?.ws) send(targetSeat.ws, type, payload);
+    },
+    broadcast: (type, payload) => broadcastRoom(room, type, payload),
+    onMatchFinished: () => broadcastLobby(room)
+  });
+
+  room.match = match;
+  broadcastLobby(room);
+  match.start();
+}
+
+function finalizeQuickPlayRoom(code) {
+  const room = rooms.get(code);
+  if (!room || room.match) return;
+
+  if (room.quickPlayTimer) {
+    clearTimeout(room.quickPlayTimer);
+    room.quickPlayTimer = null;
+  }
+  room.quickPlayDeadline = null;
+
+  // Drop seats that disconnected before matchmaking finalized
+  room.seats = room.seats.filter(s => s.connected && s.ws);
+  if (room.seats.length === 0) {
+    clearQuickPlayTimers(room);
+    rooms.delete(code);
+    return;
+  }
+  if (!room.seats.some(s => s.seatId === room.hostSeatId)) {
+    room.hostSeatId = room.seats[0].seatId;
+  }
+
+  // If 2+ human players joined within the 10s wait, start match directly with them
+  if (room.seats.length >= ROOM_CONFIG.MIN_TOTAL_PLAYERS_TO_START) {
+    launchMatch(room);
+    return;
+  }
+
+  // No other player entered -> add a random number of AI bots (1..4)
+  const openSeatIds = getOpenSeatIds(room);
+  if (openSeatIds.length === 0) {
+    launchMatch(room);
+    return;
+  }
+
+  for (let i = openSeatIds.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [openSeatIds[i], openSeatIds[j]] = [openSeatIds[j], openSeatIds[i]];
+  }
+
+  const botCount = Math.floor(Math.random() * openSeatIds.length) + 1;
+  const chosenSeats = openSeatIds.slice(0, botCount);
+  chosenSeats.forEach(seatId => {
+    const personality = AI_PERSONALITIES[Math.floor(Math.random() * AI_PERSONALITIES.length)];
+    room.bots.push({
+      seatId,
+      name: `Bot ${seatId}`,
+      personality
+    });
+  });
+  room.bots.sort((a, b) => a.seatId - b.seatId);
+  room.fillWithBots = room.bots.length > 0;
+  broadcastLobby(room);
+
+  const revealMs = typeof room.quickPlayRevealMs === 'number'
+    ? room.quickPlayRevealMs
+    : ROOM_CONFIG.QUICK_PLAY_REVEAL_MS;
+
+  if (revealMs <= 0) {
+    launchMatch(room);
+  } else {
+    room.quickPlayLaunchTimer = setTimeout(() => {
+      const current = rooms.get(code);
+      if (!current || current.match || current.seats.length === 0) return;
+      current.quickPlayLaunchTimer = null;
+      launchMatch(current);
+    }, revealMs);
+  }
+}
+
+export function quickPlay(ws, playerName, options = {}) {
+  const waitMs = typeof options.waitMs === 'number' ? options.waitMs : ROOM_CONFIG.QUICK_PLAY_WAIT_MS;
+  const revealMs = typeof options.revealMs === 'number' ? options.revealMs : ROOM_CONFIG.QUICK_PLAY_REVEAL_MS;
+
+  detachSocketFromCurrentRoom(ws);
+
+  const existing = findOpenQuickPlayRoom();
+  if (existing) {
+    const nextSeatId = getNextHumanSeatId(existing);
+    if (nextSeatId) {
+      const token = generateToken();
+      const seat = {
+        seatId: nextSeatId,
+        name: sanitizeName(playerName, `Player ${nextSeatId}`),
+        token,
+        ws,
+        connected: true
+      };
+      existing.seats.push(seat);
+      existing.seats.sort((a, b) => a.seatId - b.seatId);
+      ws.data = { roomCode: existing.code, seatId: nextSeatId, playerToken: token };
+
+      send(ws, SERVER_MSG.ROOM_JOINED, {
+        roomCode: existing.code,
+        mySeatId: nextSeatId,
+        playerToken: token,
+        isHost: nextSeatId === existing.hostSeatId,
+        lobby: buildLobbyPayload(existing)
+      });
+      broadcastLobby(existing);
+
+      if (existing.seats.length >= ROOM_CONFIG.MAX_PLAYERS) {
+        finalizeQuickPlayRoom(existing.code);
+      }
+      return;
+    }
+  }
+
+  const code = generateRoomCode();
+  const token = generateToken();
+  const seat = {
+    seatId: 1,
+    name: sanitizeName(playerName, 'Player 1'),
+    token,
+    ws,
+    connected: true
+  };
+
+  const room = {
+    code,
+    hostSeatId: 1,
+    isQuickPlay: true,
+    quickPlayWaitMs: waitMs,
+    quickPlayRevealMs: revealMs,
+    quickPlayDeadline: Date.now() + waitMs,
+    quickPlayTimer: null,
+    quickPlayLaunchTimer: null,
+    fillWithBots: false,
+    seats: [seat],
+    bots: [],
+    match: null,
+    lastMatchId: 0
+  };
+  rooms.set(code, room);
+
+  ws.data = { roomCode: code, seatId: 1, playerToken: token };
+  room.quickPlayTimer = setTimeout(() => finalizeQuickPlayRoom(code), waitMs);
+
+  send(ws, SERVER_MSG.ROOM_JOINED, {
+    roomCode: code,
+    mySeatId: 1,
+    playerToken: token,
+    isHost: true,
+    lobby: buildLobbyPayload(room)
+  });
+}
+
 export function setRoomOptions(ws, msg) {
   const room = rooms.get(ws?.data?.roomCode);
   if (!room || ws.data.seatId !== room.hostSeatId) return;
+  if (room.isQuickPlay && !room.match) return;
   if (room.match && !room.match.state.matchOver) return;
   if (typeof msg.fillWithBots === 'boolean') {
     if (msg.fillWithBots) {
@@ -260,9 +484,10 @@ export function setRoomOptions(ws, msg) {
   }
 }
 
-export function addBotToRoom(ws, requestedPersonality = null) {
+export function addBotToRoom(ws, requestedPersonality = null, requestedSeatId = null) {
   const room = rooms.get(ws?.data?.roomCode);
   if (!room) return;
+  if (room.isQuickPlay && !room.match) return;
   if (ws.data.seatId !== room.hostSeatId) {
     send(ws, SERVER_MSG.ERROR, { message: 'Only the host can add bots.' });
     return;
@@ -275,7 +500,14 @@ export function addBotToRoom(ws, requestedPersonality = null) {
     send(ws, SERVER_MSG.ERROR, { message: `Room is full (max ${ROOM_CONFIG.MAX_PLAYERS} players).` });
     return;
   }
-  const seatId = getNextOpenSeatId(room);
+  const seatTaken = id =>
+    room.seats.some(s => s.seatId === id) || room.bots.some(b => b.seatId === id);
+  const validRequested =
+    Number.isInteger(requestedSeatId) &&
+    requestedSeatId >= 1 &&
+    requestedSeatId <= ROOM_CONFIG.MAX_PLAYERS &&
+    !seatTaken(requestedSeatId);
+  const seatId = validRequested ? requestedSeatId : getNextOpenSeatId(room);
   if (!seatId) return;
   const personality = AI_PERSONALITIES.includes(requestedPersonality)
     ? requestedPersonality
@@ -289,6 +521,7 @@ export function addBotToRoom(ws, requestedPersonality = null) {
 export function removeBotFromRoom(ws, targetSeatId = null) {
   const room = rooms.get(ws?.data?.roomCode);
   if (!room) return;
+  if (room.isQuickPlay && !room.match) return;
   if (ws.data.seatId !== room.hostSeatId) {
     send(ws, SERVER_MSG.ERROR, { message: 'Only the host can remove bots.' });
     return;
@@ -310,6 +543,7 @@ export function removeBotFromRoom(ws, targetSeatId = null) {
 export function kickPlayerFromRoom(ws, targetSeatId) {
   const room = rooms.get(ws?.data?.roomCode);
   if (!room || ws.data.seatId !== room.hostSeatId) return;
+  if (room.isQuickPlay && !room.match) return;
   if (room.match && !room.match.state.matchOver) return;
   if (targetSeatId === room.hostSeatId) return;
   const targetSeat = room.seats.find(s => s.seatId === targetSeatId);
@@ -326,6 +560,7 @@ export function kickPlayerFromRoom(ws, targetSeatId) {
 export function startRoomMatch(ws) {
   const room = rooms.get(ws?.data?.roomCode);
   if (!room) return;
+  if (room.isQuickPlay && !room.match) return;
   if (ws.data.seatId !== room.hostSeatId) {
     send(ws, SERVER_MSG.ERROR, { message: 'Only the host can start the match.' });
     return;
@@ -345,22 +580,7 @@ export function startRoomMatch(ws) {
     return;
   }
 
-  if (room.match) {
-    room.match.cancel();
-  }
-
-  const match = new MultiplayerMatch(room, {
-    sendToSeat: (seatId, type, payload) => {
-      const targetSeat = room.seats.find(s => s.seatId === seatId);
-      if (targetSeat?.ws) send(targetSeat.ws, type, payload);
-    },
-    broadcast: (type, payload) => broadcastRoom(room, type, payload),
-    onMatchFinished: () => broadcastLobby(room)
-  });
-
-  room.match = match;
-  broadcastLobby(room);
-  match.start();
+  launchMatch(room);
 }
 
 export function handlePlayerInput(ws, msg) {
@@ -387,8 +607,10 @@ export function leaveRoom(ws, silent = false) {
   ws.data = { roomCode: null, seatId: null, playerToken: null };
   if (!room) return;
   room.seats = room.seats.filter(s => s.ws !== ws);
+  if (!silent) send(ws, SERVER_MSG.ROOM_CLOSED, { reason: 'Left room.' });
 
   if (room.seats.length === 0) {
+    clearQuickPlayTimers(room);
     if (room.match) room.match.cancel();
     rooms.delete(code);
     return;
@@ -410,7 +632,6 @@ export function leaveRoom(ws, silent = false) {
     room.match.handlePlayerLeft(leavingId);
   }
 
-  if (!silent) send(ws, SERVER_MSG.ROOM_CLOSED, { reason: 'Left room.' });
   broadcastLobby(room);
 }
 
@@ -444,6 +665,7 @@ export function handleDisconnect(ws) {
     }, 120000);
   } else {
     // In lobby before match starts: remove disconnected player after brief grace period
+    const graceMs = room.isQuickPlay ? 1500 : 15000;
     setTimeout(() => {
       const current = rooms.get(code);
       if (!current) return;
@@ -451,6 +673,7 @@ export function handleDisconnect(ws) {
       if (target && !target.connected && (!current.match || current.match.state.matchOver)) {
         current.seats = current.seats.filter(s => s.seatId !== seatId);
         if (current.seats.length === 0) {
+          clearQuickPlayTimers(current);
           rooms.delete(code);
           return;
         }
@@ -459,8 +682,16 @@ export function handleDisconnect(ws) {
         }
         broadcastLobby(current);
       }
-    }, 15000);
+    }, graceMs);
   }
+}
+
+export function clearAllRooms() {
+  for (const room of rooms.values()) {
+    clearQuickPlayTimers(room);
+    if (room.match) room.match.cancel();
+  }
+  rooms.clear();
 }
 
 export function getRoomStats() {

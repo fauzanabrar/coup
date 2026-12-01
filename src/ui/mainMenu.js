@@ -1,5 +1,5 @@
 /**
- * Main Menu Landing Screen — Choose Solo vs AI Bots (2–5 players) or Online Multiplayer Rooms.
+ * Main Menu Landing Screen — Quick Play, Create & Enter Room, or Join Room.
  */
 
 import { settings } from '../config/settings.js';
@@ -7,9 +7,10 @@ import { state, uiFlow, escapeHTML } from '../state/gameState.js';
 import { sfx } from '../audio/soundEngine.js';
 import { mpClient } from '../network/multiplayerClient.js';
 
-let selectedSoloCount = 4;
+let prefilledJoinCode = '';
 
-export function openMainMenu() {
+export function openMainMenu(roomCodePrefill = '') {
+  if (roomCodePrefill) prefilledJoinCode = roomCodePrefill.toUpperCase();
   renderMainMenu();
   document.getElementById('main-menu-overlay').classList.add('active');
 }
@@ -54,7 +55,7 @@ export function renderMainMenu() {
 
       ${activeRoomCode ? `
         <button id="btn-menu-open-room" class="w-full py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/60 text-sky-200 font-display font-bold text-xs">
-          🌐 Open Room ${escapeHTML(activeRoomCode)} Lobby
+          ${mpClient.lobby?.quickPlayActive ? '⚡ Return to Quick Play Queue' : `🌐 Open Room ${escapeHTML(activeRoomCode)} Lobby`}
         </button>
       ` : ''}
 
@@ -64,41 +65,23 @@ export function renderMainMenu() {
           class="w-full px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-white font-bold focus:outline-none focus:border-amber-400" />
       </div>
 
-      <!-- Solo vs Bots Section -->
-      <div class="bg-slate-900/70 p-3 rounded-xl border border-emerald-500/35 space-y-2">
-        <div class="flex items-center justify-between">
-          <div>
-            <div class="font-display text-sm font-bold text-emerald-300">Solo vs AI Bots</div>
-            <div class="text-[10px] text-slate-400">Offline practice table</div>
-          </div>
-          <div class="flex items-center gap-1">
-            ${[2, 3, 4, 5].map(n => `
-              <button data-solo-count="${n}" class="px-2 py-1 rounded-lg font-display font-bold text-[10.5px] transition ${selectedSoloCount === n ? 'bg-emerald-400 text-slate-950' : 'bg-slate-800 text-slate-300 hover:bg-slate-700'}">
-                ${n}P
-              </button>`).join('')}
-          </div>
-        </div>
-        <button id="btn-menu-solo" class="react-btn react-pass w-full h-10 text-xs">
-          <span>🤖 Play vs ${selectedSoloCount - 1} Bot${selectedSoloCount - 1 > 1 ? 's' : ''}</span>
+      <div class="space-y-2">
+        <button id="btn-menu-quick-play" class="react-btn react-pass w-full">
+          <span class="react-btn-row"><span>⚡</span><span>Quick Play</span></span>
+          <span class="react-btn-sub">Waits 10s for players • bots if none</span>
+        </button>
+
+        <button id="btn-menu-create-room" class="react-btn react-block w-full">
+          <span class="react-btn-row"><span>🚪</span><span>Create &amp; Enter Room</span></span>
+          <span class="react-btn-sub">Private table • invite or add bots</span>
         </button>
       </div>
 
-      <!-- Online Multiplayer Section -->
-      <div class="bg-slate-900/70 p-3 rounded-xl border border-sky-500/35 space-y-2">
-        <div class="flex items-center justify-between">
-          <div>
-            <div class="font-display text-sm font-bold text-sky-300">Online Multiplayer</div>
-            <div class="text-[10px] text-slate-400">2–5 players • Host can add AI bots</div>
-          </div>
-        </div>
-
-        <button id="btn-menu-create-room" class="react-btn react-block w-full h-10 text-xs">
-          <span>🌐 Create Multiplayer Room</span>
-        </button>
-
+      <div class="bg-slate-900/65 p-2.5 rounded-xl border border-slate-700/80 space-y-1.5">
+        <label for="menu-room-code" class="block text-[10px] font-extrabold text-slate-300 uppercase tracking-wider">Join Room</label>
         <div class="flex gap-2">
-          <input id="menu-room-code" type="text" maxlength="6" placeholder="ROOM CODE"
-            class="flex-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-600 text-amber-300 font-display font-bold tracking-widest uppercase focus:outline-none focus:border-amber-400" />
+          <input id="menu-room-code" type="text" maxlength="6" placeholder="ROOM CODE" value="${escapeHTML(prefilledJoinCode)}"
+            class="flex-1 min-w-0 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-600 text-amber-300 font-display font-bold tracking-widest uppercase focus:outline-none focus:border-amber-400" />
           <button id="btn-menu-join-room" class="react-btn react-pass px-4 h-9 text-xs shrink-0">Join</button>
         </div>
 
@@ -126,24 +109,18 @@ export function renderMainMenu() {
     return settings.playerName;
   };
 
-  panel.querySelectorAll('[data-solo-count]').forEach(btn => {
-    btn.onclick = () => {
-      sfx.play('click');
-      selectedSoloCount = Number(btn.getAttribute('data-solo-count'));
-      syncName();
-      renderMainMenu();
-    };
-  });
-
-  document.getElementById('btn-menu-solo').onclick = () => {
+  document.getElementById('btn-menu-quick-play').onclick = async () => {
     sfx.play('click');
-    syncName();
+    const name = syncName();
     mpClient.errorMsg = '';
     if (state.mode === 'online' && mpClient.roomCode) {
       mpClient.leaveRoom(true);
     }
-    closeMainMenu();
-    if (uiFlow.onNewMatch) uiFlow.onNewMatch(selectedSoloCount);
+    try {
+      await mpClient.quickPlay(name);
+    } catch (_) {
+      renderMainMenu();
+    }
   };
 
   document.getElementById('btn-menu-create-room').onclick = async () => {
@@ -151,17 +128,16 @@ export function renderMainMenu() {
     const name = syncName();
     try {
       await mpClient.createRoom(name);
-      closeMainMenu();
-      if (uiFlow.onOpenLobby) uiFlow.onOpenLobby();
     } catch (_) {
       renderMainMenu();
     }
   };
 
-  document.getElementById('btn-menu-join-room').onclick = async () => {
+  const joinRoomHandler = async () => {
     sfx.play('click');
     const name = syncName();
     const code = document.getElementById('menu-room-code').value.trim().toUpperCase();
+    prefilledJoinCode = code;
     if (!code) {
       mpClient.errorMsg = 'Enter a room code to join.';
       renderMainMenu();
@@ -169,11 +145,14 @@ export function renderMainMenu() {
     }
     try {
       await mpClient.joinRoom(code, name);
-      closeMainMenu();
-      if (uiFlow.onOpenLobby) uiFlow.onOpenLobby();
     } catch (_) {
       renderMainMenu();
     }
+  };
+
+  document.getElementById('btn-menu-join-room').onclick = joinRoomHandler;
+  document.getElementById('menu-room-code').onkeydown = (event) => {
+    if (event.key === 'Enter') joinRoomHandler();
   };
 
   const resumeBtn = document.getElementById('btn-menu-resume');
@@ -181,7 +160,14 @@ export function renderMainMenu() {
   const resumeXBtn = document.getElementById('btn-menu-resume-x');
   if (resumeXBtn) resumeXBtn.onclick = () => { sfx.play('click'); closeMainMenu(); };
   const openRoomBtn = document.getElementById('btn-menu-open-room');
-  if (openRoomBtn) openRoomBtn.onclick = () => { sfx.play('click'); if (uiFlow.onOpenLobby) uiFlow.onOpenLobby(); };
+  if (openRoomBtn) {
+    openRoomBtn.onclick = () => {
+      sfx.play('click');
+      closeMainMenu();
+      if (mpClient.lobby && !mpClient.lobby.inMatch) mpClient.openBoardLobby();
+      else if (uiFlow.onOpenLobby) uiFlow.onOpenLobby();
+    };
+  }
 
   const reconnectBtn = document.getElementById('btn-menu-reconnect');
   if (reconnectBtn) {
@@ -190,8 +176,6 @@ export function renderMainMenu() {
       syncName();
       try {
         await mpClient.reconnectSavedSession();
-        closeMainMenu();
-        if (uiFlow.onOpenLobby) uiFlow.onOpenLobby();
       } catch (_) {
         renderMainMenu();
       }
@@ -210,4 +194,5 @@ export function renderMainMenu() {
 
 export function bindMainMenuUI() {
   uiFlow.onOpenMenu = openMainMenu;
+  mpClient.onMainMenuRefresh = renderMainMenu;
 }

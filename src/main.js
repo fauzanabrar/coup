@@ -7,21 +7,18 @@
 import { applySpeedVars } from './config/settings.js';
 import { bindStaticUI, syncAudioButtons, syncTimerToggle, syncSpeedButtons } from './ui/modals.js';
 import { bindMainMenuUI, openMainMenu } from './ui/mainMenu.js';
-import { bindLobbyUI, openLobbyModal } from './ui/lobbyModal.js';
+import { bindLobbyUI } from './ui/lobbyModal.js';
 import { startNewMatch } from './game/matchController.js';
 
 window.addEventListener('load', () => {
   applySpeedVars();
   bindStaticUI({ onNewMatch: startNewMatch });
   bindMainMenuUI();
-  bindLobbyUI({ onSwitchToSolo: openMainMenu });
+  bindLobbyUI({ onSwitchToSolo: () => openMainMenu() });
   syncAudioButtons();
   syncTimerToggle();
   syncSpeedButtons();
-  openMainMenu();
 
-  const roomCode = new URLSearchParams(window.location.search).get('room');
-  if (roomCode) {
-    openLobbyModal(roomCode);
-  }
+  const roomCode = new URLSearchParams(window.location.search).get('room') || '';
+  openMainMenu(roomCode);
 });

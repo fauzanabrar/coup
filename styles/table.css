@@ -316,3 +316,128 @@
   height: 24px;
   filter: drop-shadow(0 3px 5px rgba(0, 0, 0, 0.45));
 }
+
+/* Center Room Code & Copy Invite Card (Replaces deck/coins before match starts) */
+.lobby-center-card {
+  position: absolute;
+  top: 52%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(172px, calc(100% - 176px));
+  min-width: 148px;
+  padding: 9px 10px;
+  border-radius: 16px;
+  background: rgba(11, 17, 30, 0.92);
+  border: 1.5px solid rgba(240, 180, 58, 0.65);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.58), 0 0 22px rgba(250, 204, 21, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 5px;
+  z-index: 22;
+}
+
+.lobby-center-card.hidden {
+  display: none;
+}
+
+.lobby-center-label {
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0.9px;
+  text-transform: uppercase;
+  color: #94a3b8;
+}
+
+.lobby-center-code {
+  font-family: 'Fredoka', sans-serif;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 2.5px;
+  color: #fde047;
+  line-height: 1.05;
+  text-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lobby-center-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  margin-top: 2px;
+}
+
+.lobby-copy-btn {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-family: 'Fredoka', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: filter 0.12s ease, transform 0.1s ease;
+}
+
+.lobby-copy-btn:active {
+  transform: scale(0.95);
+}
+
+.lobby-copy-code {
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(240, 180, 58, 0.5);
+  color: #fef3c7;
+}
+
+.lobby-copy-link {
+  background: linear-gradient(180deg, #38bdf8 0%, #0284c7 100%);
+  border: 1px solid #bae6fd;
+  color: #ffffff;
+}
+
+/* Quick Play Center Countdown Card */
+.quickplay-countdown-num {
+  font-family: 'Fredoka', sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  color: #fde047;
+  line-height: 1.05;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
+}
+
+.quickplay-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  overflow: hidden;
+  margin: 2px 0;
+}
+
+.quickplay-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #38bdf8, #fde047);
+  transition: width 0.15s linear;
+}
+
+.quickplay-bar-done {
+  background: linear-gradient(90deg, #4ade80, #22c55e);
+}
+
+.quickplay-status-text {
+  font-size: 10px;
+  font-weight: 800;
+  color: #cbd5e1;
+  line-height: 1.25;
+}
