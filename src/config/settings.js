@@ -1,23 +1,100 @@
 /**
- * User preferences and animation timing configuration.
+ * User preferences and animation timing configuration with localStorage persistence.
  */
 
-export const settings = {
+export const SETTINGS_STORAGE_KEY = 'coup_user_settings_v1';
+
+export const SPEED_SCALE = {
+  normal: 1.5,
+  fast: 0.5
+};
+
+export const DEFAULT_SETTINGS = {
   playerName: 'Player 064',
   sfx: true,
   timerEnabled: true,
-  animSpeed: 'slow' // 'slow' (Default = 1.5x), 'normal' (1.0x), 'fast' (0.6x)
+  animSpeed: 'normal' // 'normal' (Default = 1.5x), 'fast' (0.5x)
 };
 
-export const SPEED_SCALE = {
-  slow: 1.5,
-  normal: 1.0,
-  fast: 0.6
-};
+function getSafeStorage(storage = null) {
+  if (storage) return storage;
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeSetting(key, value, fallback = DEFAULT_SETTINGS[key]) {
+  switch (key) {
+    case 'playerName': {
+      const clean = String(value ?? '').trim().slice(0, 14);
+      return clean || fallback;
+    }
+    case 'sfx':
+    case 'timerEnabled':
+      return typeof value === 'boolean' ? value : fallback;
+    case 'animSpeed':
+      return Object.hasOwn(SPEED_SCALE, value) ? value : fallback;
+    default:
+      return value;
+  }
+}
+
+export function loadSettings(storage = null) {
+  const result = { ...DEFAULT_SETTINGS };
+  const store = getSafeStorage(storage);
+  if (!store) return result;
+
+  try {
+    const raw = store.getItem(SETTINGS_STORAGE_KEY);
+    if (!raw) return result;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return result;
+
+    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+      result[key] = sanitizeSetting(key, parsed[key], DEFAULT_SETTINGS[key]);
+    }
+  } catch {
+    // Ignore corrupted storage and fall back to defaults
+  }
+  return result;
+}
+
+export function saveSettings(target = settingsData, storage = null) {
+  const store = getSafeStorage(storage);
+  if (!store) return false;
+  try {
+    const snapshot = {};
+    for (const key of Object.keys(DEFAULT_SETTINGS)) {
+      snapshot[key] = sanitizeSetting(key, target[key], DEFAULT_SETTINGS[key]);
+    }
+    store.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(snapshot));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const settingsData = loadSettings();
+
+export const settings = new Proxy(settingsData, {
+  set(target, prop, value) {
+    const key = String(prop);
+    if (Object.hasOwn(DEFAULT_SETTINGS, key)) {
+      target[key] = sanitizeSetting(key, value, target[key]);
+      saveSettings(target);
+      return true;
+    }
+    target[prop] = value;
+    return true;
+  }
+});
 
 /** Sync CSS animation custom properties with the selected animation speed. */
 export function applySpeedVars() {
-  const scale = SPEED_SCALE[settings.animSpeed] || 1.5;
+  if (typeof document === 'undefined') return;
+  const scale = SPEED_SCALE[settings.animSpeed] || SPEED_SCALE.normal;
   document.documentElement.style.setProperty('--card-flight-ms', `${Math.round(900 * scale)}ms`);
   document.documentElement.style.setProperty('--coin-flight-ms', `${Math.round(950 * scale)}ms`);
   document.documentElement.style.setProperty('--arrow-ms', `${Math.round(900 * scale)}ms`);
@@ -25,5 +102,5 @@ export function applySpeedVars() {
 
 /** Scale a base millisecond duration according to the current speed setting. */
 export function scaledMs(baseMs) {
-  return Math.round(baseMs * (SPEED_SCALE[settings.animSpeed] || 1.5));
+  return Math.round(baseMs * (SPEED_SCALE[settings.animSpeed] || SPEED_SCALE.normal));
 }

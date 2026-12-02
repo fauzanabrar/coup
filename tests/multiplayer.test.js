@@ -97,8 +97,10 @@ describe('Seat rotation & state sanitization', () => {
     expect(viewForAlice.players[1].cards[0]).toEqual({ alive: true, revealed: false, role: null });
     expect(viewForAlice.players[1].cards[1]).toEqual({ alive: false, revealed: true, role: 'BANDITS' });
   });
-  test('default animation speed scale slows gameplay for clearer reading', () => {
-    expect(SPEED_SCALE.slow).toBe(1.5);
+  test('default animation speed scale uses relaxed Normal (1.5x) and faster Fast (0.5x)', () => {
+    expect(Object.keys(SPEED_SCALE)).toEqual(['normal', 'fast']);
+    expect(SPEED_SCALE.normal).toBe(1.5);
+    expect(SPEED_SCALE.fast).toBe(0.5);
     const prodMatch = new MultiplayerMatch(
       { code: 'PROD1', seats: [{ seatId: 1, name: 'A', connected: true }, { seatId: 2, name: 'B', connected: true }], bots: [] },
       { sendToSeat: () => {}, broadcast: () => {}, onMatchFinished: () => {} }
@@ -459,6 +461,14 @@ describe('Quick Play Matchmaking Queue', () => {
       );
       expect(botFillUpdate.bots.length).toBeGreaterThanOrEqual(1);
       expect(botFillUpdate.bots.length).toBeLessThanOrEqual(4);
+      expect(botFillUpdate.quickPlayActive).toBe(true);
+      expect(botFillUpdate.inMatch).toBe(false);
+
+      const startLobby = await q1.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.inMatch === true,
+        4000
+      );
+      expect(startLobby.quickPlayActive).toBe(false);
 
       const sync = await q1.waitFor(
         m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length >= 2 && m.state.players[0].cards.length === 2,

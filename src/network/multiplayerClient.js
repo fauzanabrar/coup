@@ -287,7 +287,12 @@ class MultiplayerClient {
     document.getElementById('main-menu-overlay')?.classList.remove('active');
     const centerHub = document.getElementById('center-hub');
     if (centerHub) centerHub.style.display = '';
-    document.getElementById('lobby-center-card')?.classList.add('hidden');
+    const centerCard = document.getElementById('lobby-center-card');
+    if (centerCard) {
+      centerCard.classList.add('hidden');
+      centerCard.innerHTML = '';
+    }
+    renderBottomTrayWaiting('Preparing table...');
 
     uiFlow.onSendEmote = emote => this.send(CLIENT_MSG.SEND_EMOTE, { emote });
     uiFlow.onSendChat = msg => this.send(CLIENT_MSG.SEND_CHAT, { msg });
@@ -328,6 +333,9 @@ class MultiplayerClient {
           const me = this.lobby.players.find(p => p.seatId === this.mySeatId);
           if (me) settings.playerName = me.name;
         }
+        if (msg.inMatch && this.showingBoardLobby) {
+          this.enterOnlineMode(this.roomCode, this.mySeatId);
+        }
         this.notifyLobby();
         break;
 
@@ -348,6 +356,7 @@ class MultiplayerClient {
         state.roomCode = null;
         state.players = [];
         stopTimer();
+        clearTurnArrow();
         closeTargetSelection();
         const ch = document.getElementById('center-hub');
         if (ch) ch.style.display = '';
@@ -386,11 +395,26 @@ class MultiplayerClient {
         renderLogList();
         if (!uiFlow.pendingHumanResolver && !s.matchOver) {
           const activePlayer = state.players[state.turnIndex];
-          if (activePlayer) {
+          const localPlayer = getPlayer(state.mySeatId);
+          const stillDealing = s.players.some(p => (p.cards?.length || 0) < 2);
+          const stillSettingUp =
+            s.turnNumber === 1 &&
+            !state.turnAction &&
+            localPlayer &&
+            !localPlayer.eliminated &&
+            localPlayer.cards.some(c => c.alive && !c.revealed);
+
+          if (stillDealing) {
+            renderBottomTrayWaiting('Dealing cards...');
+          } else if (stillSettingUp) {
+            renderBottomTrayWaiting('Preparing table...');
+          } else if (activePlayer) {
             if (state.turnAction) {
               renderBottomTrayWaiting(`${activePlayer.name}: ${state.turnAction.text}`);
             } else if (activePlayer.id !== state.mySeatId) {
               renderBottomTrayWaiting(`${activePlayer.name} choosing...`);
+            } else {
+              renderBottomTrayWaiting('Your turn...');
             }
           }
         }

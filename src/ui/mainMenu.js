@@ -101,6 +101,10 @@ export function renderMainMenu() {
     return settings.playerName;
   };
 
+  document.getElementById('menu-player-name').oninput = () => {
+    syncName();
+  };
+
   document.getElementById('btn-menu-quick-play').onclick = async () => {
     sfx.play('click');
     const name = syncName();

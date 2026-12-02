@@ -181,6 +181,21 @@ export function bindStaticUI({ onNewMatch }) {
     if (uiFlow.onOpenMenu) uiFlow.onOpenMenu();
   };
 
+  const commitSettingsName = () => {
+    const val = document.getElementById('input-player-name').value.trim();
+    if (!val) return;
+    settings.playerName = val;
+    const menuNameEl = document.getElementById('menu-player-name');
+    if (menuNameEl) menuNameEl.value = settings.playerName;
+    const lobbyNameEl = document.getElementById('lobby-player-name');
+    if (lobbyNameEl) lobbyNameEl.value = settings.playerName;
+    if (state.mode === 'solo') {
+      const human = getPlayer(1);
+      if (human) human.name = settings.playerName;
+      renderAllSeats();
+    }
+  };
+
   document.getElementById('btn-settings').onclick = () => {
     sfx.play('click');
     closePopovers();
@@ -191,29 +206,23 @@ export function bindStaticUI({ onNewMatch }) {
     document.getElementById('settings-overlay').classList.add('active');
   };
 
+  document.getElementById('input-player-name').oninput = () => commitSettingsName();
+
   document.getElementById('close-settings').onclick = () => {
     sfx.play('click');
+    commitSettingsName();
     document.getElementById('settings-overlay').classList.remove('active');
   };
 
   document.getElementById('btn-save-settings').onclick = () => {
     sfx.play('click');
-    const val = document.getElementById('input-player-name').value.trim();
-    if (val) {
-      settings.playerName = val;
-      if (state.mode === 'solo') {
-        const human = getPlayer(1);
-        if (human) human.name = val;
-        renderAllSeats();
-      }
-    }
+    commitSettingsName();
     document.getElementById('settings-overlay').classList.remove('active');
   };
 
   document.getElementById('btn-new-match-settings').onclick = () => {
     sfx.play('click');
-    const val = document.getElementById('input-player-name').value.trim();
-    if (val) settings.playerName = val;
+    commitSettingsName();
     if (state.mode === 'online' && uiFlow.onOpenLobby) {
       document.getElementById('settings-overlay').classList.remove('active');
       uiFlow.onOpenLobby();

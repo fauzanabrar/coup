@@ -100,7 +100,7 @@ export function hideBoardLobbyCenter() {
  */
 export function renderBoardLobby() {
   const lobby = mpClient.lobby;
-  if (!lobby || !mpClient.roomCode) {
+  if (!lobby || !mpClient.roomCode || lobby.inMatch || !mpClient.showingBoardLobby) {
     stopQuickPlayTick();
     return;
   }
@@ -514,6 +514,10 @@ export function renderLobbyModal() {
     const val = document.getElementById('lobby-player-name').value.trim();
     if (val) settings.playerName = val;
     return settings.playerName;
+  };
+
+  document.getElementById('lobby-player-name').oninput = () => {
+    getPlayerName();
   };
 
   document.getElementById('btn-create-room').onclick = async () => {

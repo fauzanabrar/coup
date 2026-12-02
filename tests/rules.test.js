@@ -3,6 +3,13 @@ import assert from 'node:assert/strict';
 
 import { ROLE_ORDER, COPIES_PER_ROLE } from '../src/config/roles.js';
 import {
+  DEFAULT_SETTINGS,
+  SETTINGS_STORAGE_KEY,
+  settings,
+  loadSettings,
+  saveSettings
+} from '../src/config/settings.js';
+import {
   createShuffledDeck,
   createInitialPlayers,
   getLivingPlayers,
@@ -137,4 +144,57 @@ test('player card helpers and advanceTurn work as expected', () => {
 
 test('escapeHTML escapes unsafe HTML characters', () => {
   assert.equal(escapeHTML('<script>"hi"&</script>'), '&lt;script&gt;&quot;hi&quot;&amp;&lt;/script&gt;');
+});
+
+test('settings loadSettings and saveSettings persist preferences and playerName cleanly', () => {
+  const mem = new Map();
+  const mockStorage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v))
+  };
+
+  assert.deepEqual(loadSettings(mockStorage), DEFAULT_SETTINGS);
+
+  const saved = saveSettings(
+    { playerName: '  RizkyPro123456789  ', sfx: false, timerEnabled: false, animSpeed: 'fast' },
+    mockStorage
+  );
+  assert.equal(saved, true);
+
+  const reloaded = loadSettings(mockStorage);
+  assert.equal(reloaded.playerName, 'RizkyPro123456');
+  assert.equal(reloaded.sfx, false);
+  assert.equal(reloaded.timerEnabled, false);
+  assert.equal(reloaded.animSpeed, 'fast');
+
+  // Corrupted JSON or invalid enum safely fall back to defaults
+  mockStorage.setItem(SETTINGS_STORAGE_KEY, '{bad json');
+  assert.deepEqual(loadSettings(mockStorage), DEFAULT_SETTINGS);
+
+  mockStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ playerName: '   ', sfx: 'yes', animSpeed: 'slow' }));
+  assert.deepEqual(loadSettings(mockStorage), DEFAULT_SETTINGS);
+});
+
+test('settings proxy auto-persists changes to global localStorage when available', () => {
+  const prevStorage = globalThis.localStorage;
+  const mem = new Map();
+  globalThis.localStorage = {
+    getItem: k => (mem.has(k) ? mem.get(k) : null),
+    setItem: (k, v) => mem.set(k, String(v))
+  };
+
+  try {
+    settings.playerName = '  Budi  ';
+    settings.sfx = false;
+    settings.animSpeed = 'fast';
+
+    const stored = loadSettings();
+    assert.equal(stored.playerName, 'Budi');
+    assert.equal(stored.sfx, false);
+    assert.equal(stored.animSpeed, 'fast');
+  } finally {
+    // Restore default in-memory values and original globalThis.localStorage
+    Object.assign(settings, DEFAULT_SETTINGS);
+    globalThis.localStorage = prevStorage;
+  }
 });
