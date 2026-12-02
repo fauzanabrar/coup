@@ -6,11 +6,17 @@
  */
 
 import { ROLES } from '../config/roles.js';
-import { state, shuffleArray, getAliveCards, delay, addLog, escapeHTML } from '../state/gameState.js';
+import { state, shuffleArray, getAliveCards, delay, addLog } from '../state/gameState.js';
 import { aiChooseCardToLose, aiRankExchangePool } from '../ai/aiEngine.js';
 import { sfx } from '../audio/soundEngine.js';
 import { setActionBanner } from '../ui/banner.js';
-import { renderRoleCardHTML, renderRoleCardBackHTML } from '../ui/cardTemplates.js';
+import {
+  renderChallengeSpotlightView,
+  renderTerminateWaitView,
+  renderTerminateSlamView,
+  mountSacrificePicker,
+  mountExchangePicker
+} from '../ui/spotlightViews.js';
 import { animateFlyingCard, animateFlyingCoins, triggerDeckShuffleAnim, triggerArenaShake } from '../ui/animations.js';
 import { renderAllSeats } from '../ui/seatRenderer.js';
 
@@ -44,29 +50,15 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
   const hasCard = matchingIndex !== -1;
 
   const renderCards = (revealIdx = -1, showWinStamp = false) => {
-    content.innerHTML = `
-      <div class="mb-2">
-        <div class="font-display text-base font-bold text-amber-300 drop-shadow">
-          ${escapeHTML(challenger.name)} CHALLENGED ${escapeHTML(defender.name)}
-        </div>
-        <div class="text-xs font-extrabold text-slate-200 mt-0.5">
-          ${escapeHTML(contextLabel)} • Claimed ${ROLES[claimedRole].name}
-        </div>
-      </div>
-      <div class="flex items-center justify-center gap-4 my-3">
-        ${defender.cards.map((card, idx) => {
-          if (!card.alive) return renderRoleCardHTML(card, 'card-lg');
-          if (idx === revealIdx) {
-            return `
-              <div class="relative">
-                ${renderRoleCardHTML(card, 'card-lg')}
-                ${showWinStamp ? `<div class="win-stamp"><div class="win-stamp-text">WIN</div></div>` : ''}
-              </div>`;
-          }
-          return renderRoleCardBackHTML('card-lg');
-        }).join('')}
-      </div>
-    `;
+    content.innerHTML = renderChallengeSpotlightView({
+      challengerName: challenger.name,
+      defenderName: defender.name,
+      contextLabel,
+      claimedRole,
+      cards: defender.cards,
+      revealIdx,
+      showWinStamp
+    });
   };
 
   overlay.classList.add('active');
@@ -119,47 +111,16 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
 function promptHumanCardToTerminate(victim, headline, subline, matchId) {
   const content = document.getElementById('spotlight-content');
   return new Promise((resolve, reject) => {
-    let selected = null;
-    const renderPicker = () => {
-      content.innerHTML = `
-        <div class="mb-2">
-          <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(headline)}</div>
-          <div class="text-[11px] font-bold text-slate-300 mt-0.5">${escapeHTML(subline)}</div>
-          <div class="text-xs font-extrabold text-amber-200 mt-1">Choose 1 card to lose</div>
-        </div>
-        <div class="flex items-start justify-center gap-4 my-3">
-          ${victim.cards.map((card, idx) => {
-            const selClass = selected === idx ? 'selectable-card' : '';
-            const attrs = card.alive ? `data-sac-idx="${idx}"` : '';
-            const role = ROLES[card.role];
-            return `
-              <div class="flex flex-col items-center gap-1.5">
-                ${renderRoleCardHTML(card, `card-lg ${selClass}`, attrs)}
-                <span class="text-[10px] font-bold ${card.alive ? 'text-slate-300' : 'text-slate-500'} max-w-[104px] leading-tight">
-                  ${card.alive ? escapeHTML(role.shortEffect) : 'Lost'}
-                </span>
-              </div>`;
-          }).join('')}
-        </div>
-        <button id="btn-sac-confirm" class="react-btn react-pass w-44 ${selected === null ? 'opacity-50' : ''}" ${selected === null ? 'disabled' : ''}>
-          Confirm
-        </button>
-      `;
-
-      content.querySelectorAll('[data-sac-idx]').forEach(el => {
-        el.onclick = () => {
-          sfx.play('click');
-          selected = Number(el.getAttribute('data-sac-idx'));
-          renderPicker();
-        };
-      });
-      document.getElementById('btn-sac-confirm').onclick = () => {
-        if (selected === null) return;
+    mountSacrificePicker(content, {
+      headline,
+      subline,
+      cards: victim.cards,
+      showTimer: false,
+      onConfirm: idx => {
         if (state.matchId !== matchId) reject(new Error('MATCH_CANCELLED'));
-        else resolve(selected);
-      };
-    };
-    renderPicker();
+        else resolve(idx);
+      }
+    });
   });
 }
 
@@ -188,19 +149,13 @@ export async function terminateOneCard(victim, headline, subline) {
       chosenIdx = aiChooseCardToLose(victim, aliveIndices);
     }
 
-    content.innerHTML = `
-      <div class="mb-2">
-        <div class="font-display text-base font-bold text-amber-200 drop-shadow">${escapeHTML(headline)}</div>
-        <div class="text-xs font-extrabold text-slate-300 mt-0.5">${escapeHTML(subline)}</div>
-        <div class="text-[11px] font-bold text-rose-300 mt-1">${escapeHTML(victim.name)} choosing...</div>
-      </div>
-      <div class="flex items-center justify-center gap-4 my-3">
-        ${victim.cards.map(card => {
-          if (!card.alive || victim.isHuman) return renderRoleCardHTML(card, 'card-lg');
-          return renderRoleCardBackHTML('card-lg');
-        }).join('')}
-      </div>
-    `;
+    content.innerHTML = renderTerminateWaitView({
+      headline,
+      subline,
+      victimName: victim.name,
+      cards: victim.cards,
+      revealAliveCards: victim.isHuman
+    });
     await delay(1650, matchId);
   }
 
@@ -209,19 +164,14 @@ export async function terminateOneCard(victim, headline, subline) {
   victim.cards[chosenIdx].revealed = true;
 
   sfx.play('flip');
-  content.innerHTML = `
-    <div class="mb-2">
-      <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(headline)}</div>
-      <div class="text-xs font-extrabold text-slate-200 mt-0.5">${escapeHTML(victim.name)} lost ${ROLES[victim.cards[chosenIdx].role].name}!</div>
-    </div>
-    <div class="flex items-center justify-center gap-4 my-3">
-      ${victim.cards.map((card, idx) => {
-        if (idx === chosenIdx) return renderRoleCardHTML(card, 'card-lg', '', true);
-        if (!card.alive || victim.isHuman) return renderRoleCardHTML(card, 'card-lg');
-        return renderRoleCardBackHTML('card-lg');
-      }).join('')}
-    </div>
-  `;
+  content.innerHTML = renderTerminateSlamView({
+    headline,
+    victimName: victim.name,
+    lostRole: victim.cards[chosenIdx].role,
+    chosenIdx,
+    cards: victim.cards,
+    revealAliveCards: victim.isHuman
+  });
 
   setTimeout(() => {
     sfx.play('slam');
@@ -251,63 +201,18 @@ function promptHumanExchangeChoice(pool, handCount, keepCount, matchId) {
   const overlay = document.getElementById('spotlight-overlay');
   const content = document.getElementById('spotlight-content');
   overlay.classList.add('active');
-  const selectedSet = new Set();
 
   return new Promise((resolve, reject) => {
-    const renderExchangeUI = () => {
-      const done = selectedSet.size === keepCount;
-      content.innerHTML = `
-        <div class="mb-2">
-          <div class="font-display text-base font-bold text-purple-300 drop-shadow">Magician Exchange</div>
-          <div class="text-xs font-extrabold text-amber-200 mt-0.5">
-            Keep ${keepCount} card${keepCount > 1 ? 's' : ''} (${selectedSet.size}/${keepCount})
-          </div>
-        </div>
-        <div class="flex flex-wrap items-start justify-center gap-3 my-3">
-          ${pool.map((roleId, idx) => {
-            const isSel = selectedSet.has(idx);
-            const fromHand = idx < handCount;
-            const role = ROLES[roleId];
-            return `
-              <div class="flex flex-col items-center gap-1">
-                <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${fromHand ? 'bg-slate-700 text-slate-200' : 'bg-purple-500/30 border border-purple-400/60 text-purple-200'}">
-                  ${fromHand ? 'Hand' : 'Drawn'}
-                </span>
-                ${renderRoleCardHTML({ role: roleId, alive: true }, isSel ? 'selectable-card' : '', `data-ex-idx="${idx}"`)}
-                <span class="text-[9px] font-bold text-slate-300 max-w-[68px] leading-tight">${escapeHTML(role.shortEffect)}</span>
-              </div>`;
-          }).join('')}
-        </div>
-        <button id="btn-ex-confirm" class="react-btn react-pass w-48 ${!done ? 'opacity-50' : ''}" ${!done ? 'disabled' : ''}>
-          Confirm
-        </button>
-      `;
-
-      content.querySelectorAll('[data-ex-idx]').forEach(el => {
-        el.onclick = () => {
-          sfx.play('click');
-          const idx = Number(el.getAttribute('data-ex-idx'));
-          if (selectedSet.has(idx)) {
-            selectedSet.delete(idx);
-          } else {
-            if (selectedSet.size >= keepCount) {
-              const first = selectedSet.values().next().value;
-              selectedSet.delete(first);
-            }
-            selectedSet.add(idx);
-          }
-          renderExchangeUI();
-        };
-      });
-
-      document.getElementById('btn-ex-confirm').onclick = () => {
-        if (selectedSet.size !== keepCount) return;
-        sfx.play('click');
+    mountExchangePicker(content, {
+      pool,
+      handCount,
+      keepCount,
+      showTimer: false,
+      onConfirm: selectedSet => {
         if (state.matchId !== matchId) reject(new Error('MATCH_CANCELLED'));
         else resolve(selectedSet);
-      };
-    };
-    renderExchangeUI();
+      }
+    });
   });
 }
 

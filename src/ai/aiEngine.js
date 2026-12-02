@@ -77,7 +77,7 @@ export function aiChooseAction(ai, gameState = state, rng = Math.random) {
   }
   if (hasMagician && rng() < 0.38) return { type: 'EXCHANGE' };
 
-  // Occasional bluffs (skipping roles where all 4 copies are already accounted for)
+  // Occasional bluffs (skipping roles where all copies are already accounted for)
   if (rng() < bluffRate) {
     const bluffOptions = [];
     if (countPubliclyKnownRole(ai, 'BARON', gameState) < COPIES_PER_ROLE) {
@@ -121,8 +121,8 @@ export function aiDecideChallenge(
   let prob = 0.08;
   if (ai.personality === 'analytical') prob += 0.07;
   if (ai.personality === 'bluffer') prob += 0.04;
-  if (known === 3) prob += 0.36;
-  else if (known === 2) prob += 0.14;
+  if (known === COPIES_PER_ROLE - 1) prob += 0.36;
+  else if (known === 1) prob += 0.14;
   if (isTargetOfAttack) prob += 0.14;
   if (isLastCardDanger) prob += 0.25;
 

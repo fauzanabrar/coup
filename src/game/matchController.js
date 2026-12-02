@@ -4,6 +4,7 @@
  */
 
 import { ROLES } from '../config/roles.js';
+import { buildActionPresentation, buildBlockPresentation } from './actionDescriptors.js';
 import {
   state,
   uiFlow,
@@ -200,24 +201,12 @@ function blockRolesHasFatal(blockRoles, promptText) {
 async function resolveBlockAttempt(blocker, blockRole, blockContextText, originalActor) {
   const matchId = state.matchId;
   sfx.play('block');
-  const blockedActionName = blockContextText.replace(/^Block\s+/i, '');
-  animateActionCallout({
-    actorId: blocker.id,
-    icon: '🛡️',
-    title: `Block (${ROLES[blockRole].name})`,
-    detail: `${blocker.name} blocks ${originalActor.name} (${blockedActionName})`,
-    tone: 'block'
-  });
+  const pres = buildBlockPresentation(blocker, blockRole, blockContextText, originalActor);
+  animateActionCallout(pres.callout);
   state.podBadges = {};
-  setPodBadge(blocker.id, 'block', `🛡️ Block (${ROLES[blockRole].name})`);
-  setActionBanner({
-    icon: '🛡️',
-    phase: 'BLOCK',
-    main: `${blocker.name} blocks ${originalActor.name}`,
-    sub: `Claims ${ROLES[blockRole].name} • Challenge?`,
-    tone: 'block'
-  });
-  addLog(`${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText} against ${originalActor.name}.`, 'block');
+  setPodBadge(blocker.id, 'block', pres.podText);
+  setActionBanner(pres.banner);
+  addLog(pres.logText, 'block');
 
   await delay(2050, matchId);
 
@@ -225,7 +214,7 @@ async function resolveBlockAttempt(blocker, blockRole, blockContextText, origina
     actor: blocker,
     claimedRole: blockRole,
     canBlockRoles: [],
-    promptForHuman: `${blocker.name} blocks ${originalActor.name} (${ROLES[blockRole].name})`,
+    promptForHuman: pres.promptText,
     waitingText: `Waiting on block reactions...`
   });
 
@@ -330,82 +319,55 @@ async function promptActorForTurnAction(actor, matchId) {
   return aiChooseAction(actor);
 }
 
-async function executeIncome(actor, matchId) {
-  animateActionCallout({
-    actorId: actor.id,
-    icon: '🪙',
-    title: 'Income +1',
-    detail: `${actor.name} +1 coin`,
-    tone: 'income'
-  });
-  setTurnAction(actor, '🪙 Income +1', 'income');
-  setActionBanner({
-    icon: '🪙',
-    phase: 'SAFE',
-    main: `${actor.name} → Income +1`,
-    sub: 'Safe action',
-    tone: 'income'
-  });
-  addLog(`${actor.name} takes Income (+1 coin).`, 'action');
-  await delay(1500, matchId);
-  animateFlyingCoins('center', actor.id, 1);
-  await delay(1100, matchId);
-  actor.coins += 1;
+/** Display the declared action's callout, seat badge, top banner, optional target marker, and log entry. */
+function announceAction(actor, pres, target = null, logTone = 'action') {
+  animateActionCallout(pres.callout);
+  setTurnAction(actor, pres.podText, pres.callout.tone);
+  setActionBanner(pres.banner);
+  if (target && pres.targetLabel) {
+    state.targetMark = { playerId: target.id, label: pres.targetLabel };
+  }
+  addLog(pres.logText, logTone);
+}
+
+/** Fly treasury coins to `actor`, credit balance, refresh seat UI, and pause for readability. */
+async function awardTreasuryCoins(actor, amount, matchId, { logText = null, flyMs = 1150, settleMs = 950 } = {}) {
+  animateFlyingCoins('center', actor.id, amount);
+  await delay(flyMs, matchId);
+  actor.coins += amount;
   renderAllSeats();
   bumpCoinCounter(actor.id);
-  await delay(950, matchId);
+  if (logText) addLog(logText, 'action');
+  await delay(settleMs, matchId);
+}
+
+async function executeIncome(actor, matchId) {
+  announceAction(actor, buildActionPresentation('INCOME', actor));
+  await delay(1500, matchId);
+  await awardTreasuryCoins(actor, 1, matchId, { flyMs: 1100 });
 }
 
 async function executeRaid(actor, target, matchId) {
-  animateActionCallout({
-    actorId: actor.id,
-    icon: '⚔️',
-    title: 'RAID -7',
-    detail: `${actor.name} → ${target.name}`,
-    tone: 'raid'
-  });
-  setTurnAction(actor, `⚔️ RAID → ${target.name}`, 'raid');
-  setActionBanner({
-    icon: '⚔️',
-    phase: 'RAID',
-    main: `${actor.name} → RAID → ${target.name}`,
-    sub: '-7 🪙 • Unblockable',
-    tone: 'raid'
-  });
-  state.targetMark = { playerId: target.id, label: 'RAID' };
+  const pres = buildActionPresentation('RAID', actor, target);
   actor.coins -= 7;
+  announceAction(actor, pres, target, 'attack');
   renderAllSeats();
   bumpCoinCounter(actor.id);
   animateFlyingCoins(actor.id, 'center', 4);
-  addLog(`${actor.name} launches a RAID (-7 coins) on ${target.name}!`, 'attack');
   await delay(2100, matchId);
   await terminateOneCard(target, `${target.name} RAIDED`, `By ${actor.name} (-7 🪙)`);
 }
 
 async function executeForeignAid(actor, matchId) {
-  animateActionCallout({
-    actorId: actor.id,
-    icon: '📜',
-    title: 'Foreign Aid +2',
-    detail: `${actor.name} +2 coins`,
-    tone: 'aid'
-  });
-  setTurnAction(actor, '📜 Aid +2', 'aid');
-  setActionBanner({
-    icon: '📜',
-    phase: 'BLOCK?',
-    main: `${actor.name} → Foreign Aid +2`,
-    sub: 'Baron can block',
-    tone: 'aid'
-  });
-  addLog(`${actor.name} requests Foreign Aid (+2 coins).`, 'action');
+  const pres = buildActionPresentation('FOREIGN_AID', actor);
+  announceAction(actor, pres);
   await delay(2050, matchId);
 
   const res = await runReactionWindow({
     actor,
     canBlockRoles: ['BARON'],
     anyoneCanBlock: true,
-    promptForHuman: `${actor.name} → Foreign Aid +2`,
+    promptForHuman: pres.promptText,
     waitingText: `Waiting on block...`
   });
 
@@ -415,39 +377,21 @@ async function executeForeignAid(actor, matchId) {
   }
 
   if (!blocked && !checkVictory(state) && !actor.eliminated) {
-    animateFlyingCoins('center', actor.id, 2);
-    await delay(1150, matchId);
-    actor.coins += 2;
-    renderAllSeats();
-    bumpCoinCounter(actor.id);
-    addLog(`${actor.name} gained +2 coins from Foreign Aid.`, 'action');
-    await delay(950, matchId);
+    await awardTreasuryCoins(actor, 2, matchId, {
+      logText: `${actor.name} gained +2 coins from Foreign Aid.`
+    });
   }
 }
 
 async function executeTax(actor, matchId) {
-  animateActionCallout({
-    actorId: actor.id,
-    icon: '🎩',
-    title: 'Tax +3',
-    detail: `${actor.name} (Baron)`,
-    tone: 'tax'
-  });
-  setTurnAction(actor, '🎩 Tax +3', 'tax');
-  setActionBanner({
-    icon: '🎩',
-    phase: 'CHALLENGE?',
-    main: `${actor.name} → Tax +3`,
-    sub: `Claims Baron`,
-    tone: 'tax'
-  });
-  addLog(`${actor.name} claims BARON for Tax (+3 coins).`, 'action');
+  const pres = buildActionPresentation('TAX', actor);
+  announceAction(actor, pres);
   await delay(2050, matchId);
 
   const res = await runReactionWindow({
     actor,
     claimedRole: 'BARON',
-    promptForHuman: `${actor.name} → Tax +3 (Baron)`,
+    promptForHuman: pres.promptText,
     waitingText: `Waiting on reactions...`
   });
 
@@ -457,39 +401,21 @@ async function executeTax(actor, matchId) {
   }
 
   if (proceeds && !checkVictory(state) && !actor.eliminated) {
-    animateFlyingCoins('center', actor.id, 3);
-    await delay(1150, matchId);
-    actor.coins += 3;
-    renderAllSeats();
-    bumpCoinCounter(actor.id);
-    addLog(`${actor.name} collected +3 coins from Tax.`, 'action');
-    await delay(950, matchId);
+    await awardTreasuryCoins(actor, 3, matchId, {
+      logText: `${actor.name} collected +3 coins from Tax.`
+    });
   }
 }
 
 async function executeExchange(actor, matchId) {
-  animateActionCallout({
-    actorId: actor.id,
-    icon: '✨',
-    title: 'Exchange',
-    detail: `${actor.name} (Magician)`,
-    tone: 'exchange'
-  });
-  setTurnAction(actor, '✨ Exchange', 'exchange');
-  setActionBanner({
-    icon: '✨',
-    phase: 'CHALLENGE?',
-    main: `${actor.name} → Exchange`,
-    sub: `Claims Magician`,
-    tone: 'exchange'
-  });
-  addLog(`${actor.name} claims MAGICIAN to Exchange cards.`, 'action');
+  const pres = buildActionPresentation('EXCHANGE', actor);
+  announceAction(actor, pres);
   await delay(2050, matchId);
 
   const res = await runReactionWindow({
     actor,
     claimedRole: 'MAGICIAN',
-    promptForHuman: `${actor.name} → Exchange (Magician)`,
+    promptForHuman: pres.promptText,
     waitingText: `Waiting on reactions...`
   });
 
@@ -504,42 +430,22 @@ async function executeExchange(actor, matchId) {
 }
 
 async function executeSteal(actor, target, matchId) {
-  animateActionCallout({
-    actorId: actor.id,
-    icon: '🎭',
-    title: 'Steal +2',
-    detail: `${actor.name} → ${target.name} (Bandits)`,
-    tone: 'steal'
-  });
-  setTurnAction(actor, `🎭 Steal → ${target.name}`, 'steal');
-  setActionBanner({
-    icon: '🎭',
-    phase: '1/2 CHALLENGE?',
-    main: `${actor.name} → Steal → ${target.name}`,
-    sub: `Claims Bandits`,
-    tone: 'steal'
-  });
-  state.targetMark = { playerId: target.id, label: 'Steal' };
+  const pres = buildActionPresentation('STEAL', actor, target);
+  const cfg = pres.reactionConfig;
+  announceAction(actor, pres, target, 'attack');
   renderAllSeats();
-  addLog(`${actor.name} claims BANDITS to Steal from ${target.name}.`, 'attack');
   await delay(2050, matchId);
-
-  const challengePrompt = target.isHuman
-    ? `1/2: ${actor.name} → Steal YOU (Bandits) • Block next`
-    : `1/2: ${actor.name} → Steal ${target.name} (Bandits)`;
-
-  const blockPrompt = `2/2: ${actor.name} steals YOU — Block?`;
 
   const { proceeds, blocked } = await resolveTargetedAttackReaction({
     actor,
     target,
-    claimedRole: 'BANDITS',
-    challengeLabel: 'Steal +2',
-    blockRoles: ['BANDITS', 'MAGICIAN'],
-    blockContextText: 'Block Steal',
-    challengePrompt,
-    blockPrompt,
-    blockBannerSub: `${target.name}: Block (Bandits/Magician)?`
+    claimedRole: cfg.claimedRole,
+    challengeLabel: cfg.challengeLabel,
+    blockRoles: cfg.blockRoles,
+    blockContextText: cfg.blockContextText,
+    challengePrompt: cfg.promptForChallenge(target.isHuman),
+    blockPrompt: cfg.blockPrompt,
+    blockBannerSub: cfg.blockBannerSub
   });
 
   if (proceeds && !blocked && !checkVictory(state) && !actor.eliminated && !target.eliminated) {
@@ -563,44 +469,24 @@ async function executeSteal(actor, target, matchId) {
 async function executeAssassinate(actor, target, matchId) {
   // Paid upfront visually; refunded if invalidated by a successful Challenge, kept spent if Blocked.
   actor.coins -= 3;
-  animateActionCallout({
-    actorId: actor.id,
-    icon: '🗡️',
-    title: 'Assassinate -3',
-    detail: `${actor.name} → ${target.name} (Shadow)`,
-    tone: 'assassinate'
-  });
-  setTurnAction(actor, `🗡️ Kill → ${target.name}`, 'assassinate');
-  setActionBanner({
-    icon: '🗡️',
-    phase: '1/2 CHALLENGE?',
-    main: `${actor.name} → Kill → ${target.name}`,
-    sub: `-3 🪙 • Claims Shadow`,
-    tone: 'assassinate'
-  });
-  state.targetMark = { playerId: target.id, label: 'Kill!' };
+  const pres = buildActionPresentation('ASSASSINATE', actor, target);
+  const cfg = pres.reactionConfig;
+  announceAction(actor, pres, target, 'attack');
   renderAllSeats();
   bumpCoinCounter(actor.id);
   animateFlyingCoins(actor.id, 'center', 3);
-  addLog(`${actor.name} pays 3 coins & claims SHADOW to Assassinate ${target.name}!`, 'attack');
   await delay(2050, matchId);
-
-  const challengePrompt = target.isHuman
-    ? `1/2: ${actor.name} → Kill YOU (Shadow) • Block next`
-    : `1/2: ${actor.name} → Kill ${target.name} (Shadow)`;
-
-  const blockPrompt = `2/2: ${actor.name} kills YOU — Block Countess?`;
 
   const { proceeds, blocked } = await resolveTargetedAttackReaction({
     actor,
     target,
-    claimedRole: 'SHADOW',
-    challengeLabel: 'Assassinate -3',
-    blockRoles: ['COUNTESS'],
-    blockContextText: 'Block Assassinate',
-    challengePrompt,
-    blockPrompt,
-    blockBannerSub: `${target.name}: Block (Countess)?`
+    claimedRole: cfg.claimedRole,
+    challengeLabel: cfg.challengeLabel,
+    blockRoles: cfg.blockRoles,
+    blockContextText: cfg.blockContextText,
+    challengePrompt: cfg.promptForChallenge(target.isHuman),
+    blockPrompt: cfg.blockPrompt,
+    blockBannerSub: cfg.blockBannerSub
   });
 
   if (!proceeds) {

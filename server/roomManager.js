@@ -146,19 +146,33 @@ function detachSocketFromCurrentRoom(ws) {
   leaveRoom(ws, true);
 }
 
-export function createRoom(ws, playerName, options = {}) {
-  detachSocketFromCurrentRoom(ws);
-
-  const code = generateRoomCode();
+function addHumanSeatToRoom(ws, room, seatId, playerName) {
   const token = generateToken();
   const seat = {
-    seatId: 1,
-    name: sanitizeName(playerName, 'Player 1'),
+    seatId,
+    name: sanitizeName(playerName, `Player ${seatId}`),
     token,
     ws,
     connected: true
   };
+  room.seats.push(seat);
+  room.seats.sort((a, b) => a.seatId - b.seatId);
+  ws.data = { roomCode: room.code, seatId, playerToken: token };
 
+  send(ws, SERVER_MSG.ROOM_JOINED, {
+    roomCode: room.code,
+    mySeatId: seatId,
+    playerToken: token,
+    isHost: seatId === room.hostSeatId,
+    lobby: buildLobbyPayload(room)
+  });
+  return seat;
+}
+
+export function createRoom(ws, playerName, options = {}) {
+  detachSocketFromCurrentRoom(ws);
+
+  const code = generateRoomCode();
   const room = {
     code,
     hostSeatId: 1,
@@ -168,22 +182,13 @@ export function createRoom(ws, playerName, options = {}) {
     quickPlayLaunchTimer: null,
     quickPlayDeadline: null,
     fillWithBots: false,
-    seats: [seat],
+    seats: [],
     bots: [],
     match: null,
     lastMatchId: 0
   };
   rooms.set(code, room);
-
-  ws.data = { roomCode: code, seatId: 1, playerToken: token };
-
-  send(ws, SERVER_MSG.ROOM_JOINED, {
-    roomCode: code,
-    mySeatId: 1,
-    playerToken: token,
-    isHost: true,
-    lobby: buildLobbyPayload(room)
-  });
+  addHumanSeatToRoom(ws, room, 1, playerName);
 }
 
 export function joinRoom(ws, rawCode, playerName, existingToken = null) {
@@ -226,28 +231,7 @@ export function joinRoom(ws, rawCode, playerName, existingToken = null) {
     return;
   }
   room.fillWithBots = room.bots.length > 0;
-
-  const token = generateToken();
-  const seat = {
-    seatId: nextSeatId,
-    name: sanitizeName(playerName, `Player ${nextSeatId}`),
-    token,
-    ws,
-    connected: true
-  };
-
-  room.seats.push(seat);
-  room.seats.sort((a, b) => a.seatId - b.seatId);
-
-  ws.data = { roomCode: code, seatId: nextSeatId, playerToken: token };
-
-  send(ws, SERVER_MSG.ROOM_JOINED, {
-    roomCode: code,
-    mySeatId: nextSeatId,
-    playerToken: token,
-    isHost: nextSeatId === room.hostSeatId,
-    lobby: buildLobbyPayload(room)
-  });
+  addHumanSeatToRoom(ws, room, nextSeatId, playerName);
   broadcastLobby(room);
 }
 
@@ -393,25 +377,7 @@ export function quickPlay(ws, playerName, options = {}) {
   if (existing) {
     const nextSeatId = getNextHumanSeatId(existing);
     if (nextSeatId) {
-      const token = generateToken();
-      const seat = {
-        seatId: nextSeatId,
-        name: sanitizeName(playerName, `Player ${nextSeatId}`),
-        token,
-        ws,
-        connected: true
-      };
-      existing.seats.push(seat);
-      existing.seats.sort((a, b) => a.seatId - b.seatId);
-      ws.data = { roomCode: existing.code, seatId: nextSeatId, playerToken: token };
-
-      send(ws, SERVER_MSG.ROOM_JOINED, {
-        roomCode: existing.code,
-        mySeatId: nextSeatId,
-        playerToken: token,
-        isHost: nextSeatId === existing.hostSeatId,
-        lobby: buildLobbyPayload(existing)
-      });
+      addHumanSeatToRoom(ws, existing, nextSeatId, playerName);
       broadcastLobby(existing);
 
       if (existing.seats.length >= ROOM_CONFIG.MAX_PLAYERS) {
@@ -422,15 +388,6 @@ export function quickPlay(ws, playerName, options = {}) {
   }
 
   const code = generateRoomCode();
-  const token = generateToken();
-  const seat = {
-    seatId: 1,
-    name: sanitizeName(playerName, 'Player 1'),
-    token,
-    ws,
-    connected: true
-  };
-
   const room = {
     code,
     hostSeatId: 1,
@@ -442,23 +399,15 @@ export function quickPlay(ws, playerName, options = {}) {
     quickPlayTimer: null,
     quickPlayLaunchTimer: null,
     fillWithBots: false,
-    seats: [seat],
+    seats: [],
     bots: [],
     match: null,
     lastMatchId: 0
   };
   rooms.set(code, room);
 
-  ws.data = { roomCode: code, seatId: 1, playerToken: token };
+  addHumanSeatToRoom(ws, room, 1, playerName);
   room.quickPlayTimer = setTimeout(() => finalizeQuickPlayRoom(code), waitMs);
-
-  send(ws, SERVER_MSG.ROOM_JOINED, {
-    roomCode: code,
-    mySeatId: 1,
-    playerToken: token,
-    isHost: true,
-    lobby: buildLobbyPayload(room)
-  });
 }
 
 export function setRoomOptions(ws, msg) {

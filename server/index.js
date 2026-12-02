@@ -20,7 +20,8 @@ import {
   handleDisconnect,
   handlePlayerInput,
   broadcastSocial,
-  getRoomStats
+  getRoomStats,
+  clearAllRooms
 } from './roomManager.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -70,16 +71,25 @@ async function serveStaticFile(pathname) {
   return new Response(file, {
     headers: {
       'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
-      'Cache-Control': noCacheExts.has(ext) ? 'no-cache' : 'public, max-age=300'
+      'Cache-Control': noCacheExts.has(ext) ? 'no-cache' : 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff'
     }
   });
 }
 
 export function createCoupServer(port = PORT, options = {}) {
+  const hostname = options.hostname || process.env.HOST || '0.0.0.0';
+
   return Bun.serve({
     port,
+    hostname,
     async fetch(req, server) {
-      const url = new URL(req.url);
+      let url;
+      try {
+        url = new URL(req.url);
+      } catch {
+        return new Response('Bad Request', { status: 400 });
+      }
 
       if (url.pathname === '/health') {
         return Response.json({ ok: true, runtime: 'bun', ...getRoomStats() });
@@ -95,6 +105,10 @@ export function createCoupServer(port = PORT, options = {}) {
 
       return serveStaticFile(url.pathname);
     },
+    error(err) {
+      console.error('Server request error:', err);
+      return Response.json({ ok: false, error: 'Internal Server Error' }, { status: 500 });
+    },
     websocket: {
       idleTimeout: 120,
       open(ws) {
@@ -108,59 +122,68 @@ export function createCoupServer(port = PORT, options = {}) {
           sendJson(ws, SERVER_MSG.ERROR, { message: 'Invalid message format.' });
           return;
         }
+        if (!msg || typeof msg !== 'object') {
+          sendJson(ws, SERVER_MSG.ERROR, { message: 'Invalid message payload.' });
+          return;
+        }
 
-        switch (msg.type) {
-          case CLIENT_MSG.PING:
-            sendJson(ws, SERVER_MSG.PONG);
-            break;
-          case CLIENT_MSG.CREATE_ROOM:
-            createRoom(ws, msg.playerName, { delayScale: options.matchDelayScale });
-            break;
-          case CLIENT_MSG.QUICK_PLAY:
-            quickPlay(ws, msg.playerName, {
-              waitMs: options.quickPlayWaitMs,
-              revealMs: options.quickPlayRevealMs,
-              delayScale: options.matchDelayScale
-            });
-            break;
-          case CLIENT_MSG.JOIN_ROOM:
-            joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken);
-            break;
-          case CLIENT_MSG.RECONNECT:
-            reconnectToRoom(ws, msg.roomCode, msg.playerToken);
-            break;
-          case CLIENT_MSG.SET_ROOM_OPTIONS:
-            setRoomOptions(ws, msg);
-            break;
-          case CLIENT_MSG.ADD_BOT:
-            addBotToRoom(ws, msg.personality, msg.seatId);
-            break;
-          case CLIENT_MSG.REMOVE_BOT:
-            removeBotFromRoom(ws, msg.seatId);
-            break;
-          case CLIENT_MSG.KICK_PLAYER:
-            kickPlayerFromRoom(ws, msg.seatId);
-            break;
-          case CLIENT_MSG.START_MATCH:
-            startRoomMatch(ws);
-            break;
-          case CLIENT_MSG.LEAVE_ROOM:
-            leaveRoom(ws);
-            break;
-          case CLIENT_MSG.SEND_EMOTE:
-            broadcastSocial(ws, 'EMOTE', { emote: String(msg.emote || '😎').slice(0, 8) });
-            break;
-          case CLIENT_MSG.SEND_CHAT:
-            broadcastSocial(ws, 'CHAT', { msg: String(msg.msg || '').slice(0, 32) });
-            break;
-          case CLIENT_MSG.TURN_ACTION:
-          case CLIENT_MSG.REACTION:
-          case CLIENT_MSG.SACRIFICE_CHOICE:
-          case CLIENT_MSG.EXCHANGE_CHOICE:
-            handlePlayerInput(ws, msg);
-            break;
-          default:
-            sendJson(ws, SERVER_MSG.ERROR, { message: `Unknown message type: ${msg.type}` });
+        try {
+          switch (msg.type) {
+            case CLIENT_MSG.PING:
+              sendJson(ws, SERVER_MSG.PONG);
+              break;
+            case CLIENT_MSG.CREATE_ROOM:
+              createRoom(ws, msg.playerName, { delayScale: options.matchDelayScale });
+              break;
+            case CLIENT_MSG.QUICK_PLAY:
+              quickPlay(ws, msg.playerName, {
+                waitMs: options.quickPlayWaitMs,
+                revealMs: options.quickPlayRevealMs,
+                delayScale: options.matchDelayScale
+              });
+              break;
+            case CLIENT_MSG.JOIN_ROOM:
+              joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken);
+              break;
+            case CLIENT_MSG.RECONNECT:
+              reconnectToRoom(ws, msg.roomCode, msg.playerToken);
+              break;
+            case CLIENT_MSG.SET_ROOM_OPTIONS:
+              setRoomOptions(ws, msg);
+              break;
+            case CLIENT_MSG.ADD_BOT:
+              addBotToRoom(ws, msg.personality, msg.seatId);
+              break;
+            case CLIENT_MSG.REMOVE_BOT:
+              removeBotFromRoom(ws, msg.seatId);
+              break;
+            case CLIENT_MSG.KICK_PLAYER:
+              kickPlayerFromRoom(ws, msg.seatId);
+              break;
+            case CLIENT_MSG.START_MATCH:
+              startRoomMatch(ws);
+              break;
+            case CLIENT_MSG.LEAVE_ROOM:
+              leaveRoom(ws);
+              break;
+            case CLIENT_MSG.SEND_EMOTE:
+              broadcastSocial(ws, 'EMOTE', { emote: String(msg.emote || '😎').slice(0, 8) });
+              break;
+            case CLIENT_MSG.SEND_CHAT:
+              broadcastSocial(ws, 'CHAT', { msg: String(msg.msg || '').slice(0, 32) });
+              break;
+            case CLIENT_MSG.TURN_ACTION:
+            case CLIENT_MSG.REACTION:
+            case CLIENT_MSG.SACRIFICE_CHOICE:
+            case CLIENT_MSG.EXCHANGE_CHOICE:
+              handlePlayerInput(ws, msg);
+              break;
+            default:
+              sendJson(ws, SERVER_MSG.ERROR, { message: `Unknown message type: ${msg.type}` });
+          }
+        } catch (err) {
+          console.error('WebSocket message handler error:', err);
+          sendJson(ws, SERVER_MSG.ERROR, { message: 'Server error processing request.' });
         }
       },
       close(ws) {
@@ -172,5 +195,14 @@ export function createCoupServer(port = PORT, options = {}) {
 
 if (import.meta.main) {
   const server = createCoupServer(PORT);
-  console.log(`Coup Bun Multiplayer Server listening on http://localhost:${server.port}`);
+  console.log(`Coup Bun Multiplayer Server listening on http://${server.hostname}:${server.port}`);
+
+  const shutdown = signal => {
+    console.log(`Received ${signal}, shutting down cleanly...`);
+    clearAllRooms();
+    server.stop(true);
+    process.exit(0);
+  };
+  process.on('SIGINT', () => shutdown('SIGINT'));
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
 }

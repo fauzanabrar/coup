@@ -3,13 +3,18 @@
  * Listens to authoritative server events and drives UI renderers/prompts without running a competing turn loop.
  */
 
-import { ROLES } from '../config/roles.js';
 import { settings } from '../config/settings.js';
 import { CLIENT_MSG, SERVER_MSG } from './protocol.js';
 import { state, uiFlow, getPlayer, escapeHTML } from '../state/gameState.js';
 import { sfx } from '../audio/soundEngine.js';
 import { setActionBanner } from '../ui/banner.js';
-import { renderRoleCardHTML, renderRoleCardBackHTML } from '../ui/cardTemplates.js';
+import {
+  renderChallengeSpotlightView,
+  renderTerminateWaitView,
+  renderTerminateSlamView,
+  mountSacrificePicker,
+  mountExchangePicker
+} from '../ui/spotlightViews.js';
 import {
   animateFlyingCoins,
   animateFlyingCard,
@@ -517,63 +522,40 @@ class MultiplayerClient {
     overlay.classList.add('active');
 
     if (msg.mode === 'CHALLENGE') {
-      content.innerHTML = `
-        <div class="mb-2">
-          <div class="font-display text-base font-bold text-amber-300 drop-shadow">
-            ${escapeHTML(msg.challengerName)} CHALLENGED ${escapeHTML(msg.defenderName)}
-          </div>
-          <div class="text-xs font-extrabold text-slate-200 mt-0.5">
-            ${escapeHTML(msg.contextLabel)} • Claimed ${ROLES[msg.claimedRole].name}
-          </div>
-        </div>
-        <div class="flex items-center justify-center gap-4 my-3">
-          ${msg.cardsMeta.map((c, idx) => {
-            if (!c.alive && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg');
-            if (idx === msg.revealIdx && msg.revealedRole) {
-              return `
-                <div class="relative">
-                  ${renderRoleCardHTML({ role: msg.revealedRole, alive: true }, 'card-lg')}
-                  ${msg.showWinStamp ? `<div class="win-stamp"><div class="win-stamp-text">WIN</div></div>` : ''}
-                </div>`;
-            }
-            return renderRoleCardBackHTML('card-lg');
-          }).join('')}
-        </div>
-      `;
+      content.innerHTML = renderChallengeSpotlightView({
+        challengerName: msg.challengerName,
+        defenderName: msg.defenderName,
+        contextLabel: msg.contextLabel,
+        claimedRole: msg.claimedRole,
+        cards: msg.cardsMeta.map((c, idx) =>
+          idx === msg.revealIdx && msg.revealedRole ? { alive: true, role: msg.revealedRole } : c
+        ),
+        revealIdx: msg.revealIdx,
+        showWinStamp: msg.showWinStamp
+      });
       return;
     }
 
     if (msg.mode === 'TERMINATE_WAIT') {
-      content.innerHTML = `
-        <div class="mb-2">
-          <div class="font-display text-base font-bold text-amber-200 drop-shadow">${escapeHTML(msg.headline)}</div>
-          ${msg.subline ? `<div class="text-xs font-extrabold text-slate-300 mt-0.5">${escapeHTML(msg.subline)}</div>` : ''}
-          <div class="text-[11px] font-bold text-rose-300 mt-1">${escapeHTML(msg.victimName)} choosing...</div>
-        </div>
-        <div class="flex items-center justify-center gap-4 my-3">
-          ${msg.cardsMeta.map(c => {
-            if (!c.alive && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg');
-            return renderRoleCardBackHTML('card-lg');
-          }).join('')}
-        </div>
-      `;
+      content.innerHTML = renderTerminateWaitView({
+        headline: msg.headline,
+        subline: msg.subline,
+        victimName: msg.victimName,
+        cards: msg.cardsMeta,
+        revealAliveCards: false
+      });
       return;
     }
 
     if (msg.mode === 'TERMINATE_SLAM') {
-      content.innerHTML = `
-        <div class="mb-2">
-          <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(msg.headline)}</div>
-          <div class="text-xs font-extrabold text-slate-200 mt-0.5">${escapeHTML(msg.victimName)} lost ${ROLES[msg.lostRole].name}!</div>
-        </div>
-        <div class="flex items-center justify-center gap-4 my-3">
-          ${msg.cardsMeta.map((c, idx) => {
-            if (idx === msg.chosenIdx && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg', '', true);
-            if (!c.alive && c.role) return renderRoleCardHTML({ role: c.role, alive: false }, 'card-lg');
-            return renderRoleCardBackHTML('card-lg');
-          }).join('')}
-        </div>
-      `;
+      content.innerHTML = renderTerminateSlamView({
+        headline: msg.headline,
+        victimName: msg.victimName,
+        lostRole: msg.lostRole,
+        chosenIdx: msg.chosenIdx,
+        cards: msg.cardsMeta,
+        revealAliveCards: false
+      });
     }
   }
 
@@ -619,53 +601,17 @@ class MultiplayerClient {
     const content = document.getElementById('spotlight-content');
     overlay.classList.add('active');
 
-    let selected = null;
-    const renderPicker = () => {
-      content.innerHTML = `
-        <div class="mb-2">
-          <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(msg.headline)}</div>
-          ${msg.subline ? `<div class="text-[11px] font-bold text-slate-300 mt-0.5">${escapeHTML(msg.subline)}</div>` : ''}
-          <div class="text-xs font-extrabold text-amber-200 mt-1">Choose 1 card to lose</div>
-          <div class="reaction-timer-track mt-2 max-w-[240px] mx-auto">
-            <div class="reaction-timer-fill" id="spotlight-timer-fill"></div>
-          </div>
-        </div>
-        <div class="flex items-start justify-center gap-4 my-3">
-          ${msg.cards.map((card, idx) => {
-            const selClass = selected === idx ? 'selectable-card' : '';
-            const attrs = card.alive ? `data-remote-sac-idx="${idx}"` : '';
-            const role = ROLES[card.role];
-            return `
-              <div class="flex flex-col items-center gap-1.5">
-                ${renderRoleCardHTML(card, `card-lg ${selClass}`, attrs)}
-                <span class="text-[10px] font-bold ${card.alive ? 'text-slate-300' : 'text-slate-500'} max-w-[104px] leading-tight">
-                  ${card.alive ? escapeHTML(role.shortEffect) : 'Lost'}
-                </span>
-              </div>`;
-          }).join('')}
-        </div>
-        <button id="btn-remote-sac-confirm" class="react-btn react-pass w-44 ${selected === null ? 'opacity-50' : ''}" ${selected === null ? 'disabled' : ''}>
-          Confirm
-        </button>
-      `;
-
-      content.querySelectorAll('[data-remote-sac-idx]').forEach(el => {
-        el.onclick = () => {
-          sfx.play('click');
-          selected = Number(el.getAttribute('data-remote-sac-idx'));
-          renderPicker();
-        };
-      });
-
-      document.getElementById('btn-remote-sac-confirm').onclick = () => {
-        if (selected === null) return;
-        sfx.play('click');
+    mountSacrificePicker(content, {
+      headline: msg.headline,
+      subline: msg.subline,
+      cards: msg.cards,
+      showTimer: true,
+      onConfirm: cardIndex => {
         stopTimer();
-        this.send(CLIENT_MSG.SACRIFICE_CHOICE, { cardIndex: selected });
-      };
-    };
+        this.send(CLIENT_MSG.SACRIFICE_CHOICE, { cardIndex });
+      }
+    });
 
-    renderPicker();
     startTimerRing(
       state.mySeatId,
       Math.max(2000, (msg.deadlineMs || 25000) - 1000),
@@ -680,67 +626,19 @@ class MultiplayerClient {
     const content = document.getElementById('spotlight-content');
     overlay.classList.add('active');
 
-    const selectedSet = new Set();
     const handCount = typeof msg.handCount === 'number' ? msg.handCount : Math.max(0, msg.pool.length - 2);
-    const renderPicker = () => {
-      const done = selectedSet.size === msg.keepCount;
-      content.innerHTML = `
-        <div class="mb-2">
-          <div class="font-display text-base font-bold text-purple-300 drop-shadow">Magician Exchange</div>
-          <div class="text-xs font-extrabold text-amber-200 mt-0.5">
-            Keep ${msg.keepCount} card${msg.keepCount > 1 ? 's' : ''} (${selectedSet.size}/${msg.keepCount})
-          </div>
-          <div class="reaction-timer-track mt-2 max-w-[240px] mx-auto">
-            <div class="reaction-timer-fill" id="spotlight-timer-fill"></div>
-          </div>
-        </div>
-        <div class="flex flex-wrap items-start justify-center gap-3 my-3">
-          ${msg.pool.map((roleId, idx) => {
-            const isSel = selectedSet.has(idx);
-            const fromHand = idx < handCount;
-            const role = ROLES[roleId];
-            return `
-              <div class="flex flex-col items-center gap-1">
-                <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${fromHand ? 'bg-slate-700 text-slate-200' : 'bg-purple-500/30 border border-purple-400/60 text-purple-200'}">
-                  ${fromHand ? 'Hand' : 'Drawn'}
-                </span>
-                ${renderRoleCardHTML({ role: roleId, alive: true }, isSel ? 'selectable-card' : '', `data-remote-ex-idx="${idx}"`)}
-                <span class="text-[9px] font-bold text-slate-300 max-w-[68px] leading-tight">${escapeHTML(role.shortEffect)}</span>
-              </div>`;
-          }).join('')}
-        </div>
-        <button id="btn-remote-ex-confirm" class="react-btn react-pass w-48 ${!done ? 'opacity-50' : ''}" ${!done ? 'disabled' : ''}>
-          Confirm
-        </button>
-      `;
-
-      content.querySelectorAll('[data-remote-ex-idx]').forEach(el => {
-        el.onclick = () => {
-          sfx.play('click');
-          const idx = Number(el.getAttribute('data-remote-ex-idx'));
-          if (selectedSet.has(idx)) {
-            selectedSet.delete(idx);
-          } else {
-            if (selectedSet.size >= msg.keepCount) {
-              const first = selectedSet.values().next().value;
-              selectedSet.delete(first);
-            }
-            selectedSet.add(idx);
-          }
-          renderPicker();
-        };
-      });
-
-      document.getElementById('btn-remote-ex-confirm').onclick = () => {
-        if (selectedSet.size !== msg.keepCount) return;
-        sfx.play('click');
+    mountExchangePicker(content, {
+      pool: msg.pool,
+      handCount,
+      keepCount: msg.keepCount,
+      showTimer: true,
+      onConfirm: selectedSet => {
         stopTimer();
         overlay.classList.remove('active');
         this.send(CLIENT_MSG.EXCHANGE_CHOICE, { keepIndices: [...selectedSet] });
-      };
-    };
+      }
+    });
 
-    renderPicker();
     startTimerRing(
       state.mySeatId,
       Math.max(2000, (msg.deadlineMs || 25000) - 1000),

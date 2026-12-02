@@ -4,6 +4,7 @@
  */
 
 import { ROLES } from '../src/config/roles.js';
+import { buildActionPresentation, buildBlockPresentation } from '../src/game/actionDescriptors.js';
 import { ACTION_COSTS, MANDATORY_RAID_COINS } from '../src/config/actions.js';
 import { SERVER_MSG } from '../src/network/protocol.js';
 import {
@@ -829,26 +830,36 @@ export class MultiplayerMatch {
     await this.delay(1850);
   }
 
+  /** Broadcast an action's callout, seat badge, banner, optional target marker, and log line. */
+  announceAction(actor, pres, target = null, logTone = 'action') {
+    this.emitFx('ACTION_CALLOUT', pres.callout);
+    this.setTurnAction(actor, pres.podText, pres.callout.tone);
+    this.setBanner(pres.banner);
+    if (target && pres.targetLabel) {
+      this.state.targetMark = { playerId: target.id, label: pres.targetLabel };
+    }
+    this.addLog(pres.logText, logTone);
+  }
+
+  /** Fly coins from treasury to `actor`, credit balance, sync seats, and wait for animation. */
+  async awardTreasuryCoins(actor, amount, { logText = null, flyMs = 1700, settleMs = 1400 } = {}) {
+    this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: amount });
+    await this.delay(flyMs);
+    actor.coins += amount;
+    if (logText) this.addLog(logText, 'action');
+    this.syncAllSeats();
+    this.emitFx('BUMP_COIN', { playerId: actor.id });
+    await this.delay(settleMs);
+  }
+
   async resolveBlockAttempt(blocker, blockRole, blockContextText, originalActor) {
     this.emitFx('SFX', { sound: 'block' });
-    const blockedActionName = blockContextText.replace(/^Block\s+/i, '');
-    this.emitFx('ACTION_CALLOUT', {
-      actorId: blocker.id,
-      icon: '🛡️',
-      title: `Block (${ROLES[blockRole].name})`,
-      detail: `${blocker.name} blocks ${originalActor.name} (${blockedActionName})`,
-      tone: 'block'
-    });
+    const pres = buildBlockPresentation(blocker, blockRole, blockContextText, originalActor);
+    this.emitFx('ACTION_CALLOUT', pres.callout);
     this.state.podBadges = {};
-    this.setPodBadge(blocker.id, 'block', `🛡️ Block (${ROLES[blockRole].name})`);
-    this.setBanner({
-      icon: '🛡️',
-      phase: 'BLOCK',
-      main: `${blocker.name} blocks ${originalActor.name}`,
-      sub: `Claims ${ROLES[blockRole].name} • Challenge?`,
-      tone: 'block'
-    });
-    this.addLog(`${blocker.name} claims ${ROLES[blockRole].name} to ${blockContextText} against ${originalActor.name}.`, 'block');
+    this.setPodBadge(blocker.id, 'block', pres.podText);
+    this.setBanner(pres.banner);
+    this.addLog(pres.logText, 'block');
 
     await this.delay(2950);
 
@@ -856,7 +867,7 @@ export class MultiplayerMatch {
       actor: blocker,
       claimedRole: blockRole,
       canBlockRoles: [],
-      promptBuilder: () => `${blocker.name} blocks ${originalActor.name} (${ROLES[blockRole].name})`
+      promptBuilder: () => pres.promptText
     });
 
     if (res.outcome === 'CHALLENGE') {
@@ -948,53 +959,18 @@ export class MultiplayerMatch {
 
     switch (action.type) {
       case 'INCOME': {
-        this.emitFx('ACTION_CALLOUT', {
-          actorId: actor.id,
-          icon: '🪙',
-          title: 'Income +1',
-          detail: `${actor.name} +1 coin`,
-          tone: 'income'
-        });
-        this.setTurnAction(actor, '🪙 Income +1', 'income');
-        this.setBanner({
-          icon: '🪙',
-          phase: 'SAFE',
-          main: `${actor.name} → Income +1`,
-          sub: 'Safe action',
-          tone: 'income'
-        });
-        this.addLog(`${actor.name} takes Income (+1 coin).`, 'action');
+        this.announceAction(actor, buildActionPresentation('INCOME', actor));
         this.syncAllSeats();
         await this.delay(2200);
-        this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: 1 });
-        await this.delay(1650);
-        actor.coins += 1;
-        this.syncAllSeats();
-        this.emitFx('BUMP_COIN', { playerId: actor.id });
-        await this.delay(1400);
+        await this.awardTreasuryCoins(actor, 1, { flyMs: 1650 });
         break;
       }
 
       case 'RAID': {
         const target = this.getPlayer(action.targetId);
-        this.emitFx('ACTION_CALLOUT', {
-          actorId: actor.id,
-          icon: '⚔️',
-          title: 'RAID -7',
-          detail: `${actor.name} → ${target.name}`,
-          tone: 'raid'
-        });
-        this.setTurnAction(actor, `⚔️ RAID → ${target.name}`, 'raid');
-        this.setBanner({
-          icon: '⚔️',
-          phase: 'RAID',
-          main: `${actor.name} → RAID → ${target.name}`,
-          sub: '-7 🪙 • Unblockable',
-          tone: 'raid'
-        });
-        this.state.targetMark = { playerId: target.id, label: 'RAID' };
+        const pres = buildActionPresentation('RAID', actor, target);
         actor.coins -= 7;
-        this.addLog(`${actor.name} launches a RAID (-7 coins) on ${target.name}!`, 'attack');
+        this.announceAction(actor, pres, target, 'attack');
         this.syncAllSeats();
         this.emitFx('BUMP_COIN', { playerId: actor.id });
         this.emitFx('FLY_COIN', { fromId: actor.id, toId: 'center', count: 4 });
@@ -1004,22 +980,8 @@ export class MultiplayerMatch {
       }
 
       case 'FOREIGN_AID': {
-        this.emitFx('ACTION_CALLOUT', {
-          actorId: actor.id,
-          icon: '📜',
-          title: 'Foreign Aid +2',
-          detail: `${actor.name} +2 coins`,
-          tone: 'aid'
-        });
-        this.setTurnAction(actor, '📜 Aid +2', 'aid');
-        this.setBanner({
-          icon: '📜',
-          phase: 'BLOCK?',
-          main: `${actor.name} → Foreign Aid +2`,
-          sub: 'Baron can block',
-          tone: 'aid'
-        });
-        this.addLog(`${actor.name} requests Foreign Aid (+2 coins).`, 'action');
+        const pres = buildActionPresentation('FOREIGN_AID', actor);
+        this.announceAction(actor, pres);
         this.syncAllSeats();
         await this.delay(2950);
 
@@ -1027,7 +989,7 @@ export class MultiplayerMatch {
           actor,
           canBlockRoles: ['BARON'],
           anyoneCanBlock: true,
-          promptBuilder: () => `${actor.name} → Foreign Aid +2`
+          promptBuilder: () => pres.promptText
         });
 
         let blocked = false;
@@ -1036,41 +998,23 @@ export class MultiplayerMatch {
         }
 
         if (!blocked && !checkVictory(this.state) && !actor.eliminated) {
-          this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: 2 });
-          await this.delay(1700);
-          actor.coins += 2;
-          this.addLog(`${actor.name} gained +2 coins from Foreign Aid.`, 'action');
-          this.syncAllSeats();
-          this.emitFx('BUMP_COIN', { playerId: actor.id });
-          await this.delay(1400);
+          await this.awardTreasuryCoins(actor, 2, {
+            logText: `${actor.name} gained +2 coins from Foreign Aid.`
+          });
         }
         break;
       }
 
       case 'TAX': {
-        this.emitFx('ACTION_CALLOUT', {
-          actorId: actor.id,
-          icon: '🎩',
-          title: 'Tax +3',
-          detail: `${actor.name} (Baron)`,
-          tone: 'tax'
-        });
-        this.setTurnAction(actor, '🎩 Tax +3', 'tax');
-        this.setBanner({
-          icon: '🎩',
-          phase: 'CHALLENGE?',
-          main: `${actor.name} → Tax +3`,
-          sub: 'Claims Baron',
-          tone: 'tax'
-        });
-        this.addLog(`${actor.name} claims BARON for Tax (+3 coins).`, 'action');
+        const pres = buildActionPresentation('TAX', actor);
+        this.announceAction(actor, pres);
         this.syncAllSeats();
         await this.delay(2950);
 
         const res = await this.runReactionWindow({
           actor,
           claimedRole: 'BARON',
-          promptBuilder: () => `${actor.name} → Tax +3 (Baron)`
+          promptBuilder: () => pres.promptText
         });
 
         let proceeds = true;
@@ -1079,41 +1023,23 @@ export class MultiplayerMatch {
         }
 
         if (proceeds && !checkVictory(this.state) && !actor.eliminated) {
-          this.emitFx('FLY_COIN', { fromId: 'center', toId: actor.id, count: 3 });
-          await this.delay(1700);
-          actor.coins += 3;
-          this.addLog(`${actor.name} collected +3 coins from Tax.`, 'action');
-          this.syncAllSeats();
-          this.emitFx('BUMP_COIN', { playerId: actor.id });
-          await this.delay(1400);
+          await this.awardTreasuryCoins(actor, 3, {
+            logText: `${actor.name} collected +3 coins from Tax.`
+          });
         }
         break;
       }
 
       case 'EXCHANGE': {
-        this.emitFx('ACTION_CALLOUT', {
-          actorId: actor.id,
-          icon: '✨',
-          title: 'Exchange',
-          detail: `${actor.name} (Magician)`,
-          tone: 'exchange'
-        });
-        this.setTurnAction(actor, '✨ Exchange', 'exchange');
-        this.setBanner({
-          icon: '✨',
-          phase: 'CHALLENGE?',
-          main: `${actor.name} → Exchange`,
-          sub: 'Claims Magician',
-          tone: 'exchange'
-        });
-        this.addLog(`${actor.name} claims MAGICIAN to Exchange cards.`, 'action');
+        const pres = buildActionPresentation('EXCHANGE', actor);
+        this.announceAction(actor, pres);
         this.syncAllSeats();
         await this.delay(2950);
 
         const res = await this.runReactionWindow({
           actor,
           claimedRole: 'MAGICIAN',
-          promptBuilder: () => `${actor.name} → Exchange (Magician)`
+          promptBuilder: () => pres.promptText
         });
 
         let proceeds = true;
@@ -1129,39 +1055,22 @@ export class MultiplayerMatch {
 
       case 'STEAL': {
         const target = this.getPlayer(action.targetId);
-        this.emitFx('ACTION_CALLOUT', {
-          actorId: actor.id,
-          icon: '🎭',
-          title: 'Steal +2',
-          detail: `${actor.name} → ${target.name} (Bandits)`,
-          tone: 'steal'
-        });
-        this.setTurnAction(actor, `🎭 Steal → ${target.name}`, 'steal');
-        this.setBanner({
-          icon: '🎭',
-          phase: '1/2 CHALLENGE?',
-          main: `${actor.name} → Steal → ${target.name}`,
-          sub: 'Claims Bandits',
-          tone: 'steal'
-        });
-        this.state.targetMark = { playerId: target.id, label: 'Steal' };
-        this.addLog(`${actor.name} claims BANDITS to Steal from ${target.name}.`, 'attack');
+        const pres = buildActionPresentation('STEAL', actor, target);
+        const cfg = pres.reactionConfig;
+        this.announceAction(actor, pres, target, 'attack');
         this.syncAllSeats();
         await this.delay(2950);
 
         const { proceeds, blocked } = await this.resolveTargetedAttackReaction({
           actor,
           target,
-          claimedRole: 'BANDITS',
-          challengeLabel: 'Steal +2',
-          blockRoles: ['BANDITS', 'MAGICIAN'],
-          blockContextText: 'Block Steal',
-          challengePromptBuilder: (_, isTarget) =>
-            isTarget
-              ? `1/2: ${actor.name} → Steal YOU (Bandits) • Block next`
-              : `1/2: ${actor.name} → Steal ${target.name} (Bandits)`,
-          blockPrompt: `2/2: ${actor.name} steals YOU — Block?`,
-          blockBannerSub: `${target.name}: Block (Bandits/Magician)?`
+          claimedRole: cfg.claimedRole,
+          challengeLabel: cfg.challengeLabel,
+          blockRoles: cfg.blockRoles,
+          blockContextText: cfg.blockContextText,
+          challengePromptBuilder: (_, isTarget) => cfg.promptForChallenge(isTarget),
+          blockPrompt: cfg.blockPrompt,
+          blockBannerSub: cfg.blockBannerSub
         });
 
         if (proceeds && !blocked && !checkVictory(this.state) && !actor.eliminated && !target.eliminated) {
@@ -1186,24 +1095,10 @@ export class MultiplayerMatch {
 
       case 'ASSASSINATE': {
         const target = this.getPlayer(action.targetId);
+        const pres = buildActionPresentation('ASSASSINATE', actor, target);
+        const cfg = pres.reactionConfig;
         actor.coins -= 3;
-        this.emitFx('ACTION_CALLOUT', {
-          actorId: actor.id,
-          icon: '🗡️',
-          title: 'Assassinate -3',
-          detail: `${actor.name} → ${target.name} (Shadow)`,
-          tone: 'assassinate'
-        });
-        this.setTurnAction(actor, `🗡️ Kill → ${target.name}`, 'assassinate');
-        this.setBanner({
-          icon: '🗡️',
-          phase: '1/2 CHALLENGE?',
-          main: `${actor.name} → Kill → ${target.name}`,
-          sub: '-3 🪙 • Claims Shadow',
-          tone: 'assassinate'
-        });
-        this.state.targetMark = { playerId: target.id, label: 'Kill!' };
-        this.addLog(`${actor.name} pays 3 coins & claims SHADOW to Assassinate ${target.name}!`, 'attack');
+        this.announceAction(actor, pres, target, 'attack');
         this.syncAllSeats();
         this.emitFx('BUMP_COIN', { playerId: actor.id });
         this.emitFx('FLY_COIN', { fromId: actor.id, toId: 'center', count: 3 });
@@ -1212,16 +1107,13 @@ export class MultiplayerMatch {
         const { proceeds, blocked } = await this.resolveTargetedAttackReaction({
           actor,
           target,
-          claimedRole: 'SHADOW',
-          challengeLabel: 'Assassinate -3',
-          blockRoles: ['COUNTESS'],
-          blockContextText: 'Block Assassinate',
-          challengePromptBuilder: (_, isTarget) =>
-            isTarget
-              ? `1/2: ${actor.name} → Kill YOU (Shadow) • Block next`
-              : `1/2: ${actor.name} → Kill ${target.name} (Shadow)`,
-          blockPrompt: `2/2: ${actor.name} kills YOU — Block Countess?`,
-          blockBannerSub: `${target.name}: Block (Countess)?`
+          claimedRole: cfg.claimedRole,
+          challengeLabel: cfg.challengeLabel,
+          blockRoles: cfg.blockRoles,
+          blockContextText: cfg.blockContextText,
+          challengePromptBuilder: (_, isTarget) => cfg.promptForChallenge(isTarget),
+          blockPrompt: cfg.blockPrompt,
+          blockBannerSub: cfg.blockBannerSub
         });
 
         if (!proceeds) {

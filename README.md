@@ -1,6 +1,16 @@
-# Coup — Tabletop Card Game (Solo + Bun Multiplayer)
+# Coup — Tabletop Card Game (2–5 Players • Quick Play + Bun Multiplayer)
 
-A 4-player browser card game inspired by **Coup**, featuring both **Solo vs AI** mode and **Online Multiplayer Rooms** powered by **Bun** native WebSockets (`Bun.serve`).
+A 2–5 player browser card game inspired by **Coup**, featuring **Quick Play** (10-second matchmaking that fills empty seats with AI bots), **Private Invite Rooms** (2–5 players with Host AI bot toggles), and **Bun** native WebSocket authoritative multiplayer (`Bun.serve`).
+
+---
+
+## Features
+
+- **Main Menu (`Quick Play`, `Create & Enter Room`, `Join Room`)** with instant `?room=CODE` invite link support and automatic session reconnect.
+- **Quick Play Matchmaking**: Waits 10 seconds for other players to join; if none arrive, spawns 1–4 random AI bots and starts automatically.
+- **Authoritative Bun Server**: Anti-cheat card sanitization per viewer, reconnect tokens, Turn/Reaction/Challenge/Block state machine, and graceful `SIGINT`/`SIGTERM` shutdown.
+- **Shared Rules & Presentation**: Single source of truth for rules (`src/game/rules.js`), action banners/logs (`src/game/actionDescriptors.js`), and spotlight views (`src/ui/spotlightViews.js`).
+- **Saved User Preferences**: Display name, Sound FX, reaction timer, and Animation Speed (`Normal` default / `Fast`) persisted in `localStorage` (`coup_user_settings_v1`).
 
 ---
 
@@ -15,27 +25,33 @@ A 4-player browser card game inspired by **Coup**, featuring both **Solo vs AI**
    bun run dev
    ```
    Open <http://localhost:3000> in your browser.
-   - By default you start in **Solo match** against 3 AI opponents.
-   - Click the top-center **`🌐 Solo match`** pill to **Create Room** or **Join Room** (share the room code or `?room=CODE` link across browser tabs/devices!).
+   - Click **Quick Play** to enter a 10-second queue (open a second tab to match together, or wait for bots).
+   - Click **Create & Enter Room** to open a private table, add/remove AI bots directly on empty seats, and share your room code or `?room=CODE` invite link.
 
 2. **Run automated tests:**
    ```bash
    bun test
    ```
 
+3. **Optional bundle sanity checks (no output files emitted unless `--outdir` is set):**
+   ```bash
+   bun build src/main.js > /dev/null
+   bun build server/index.js --target=bun > /dev/null
+   ```
+
 ---
 
 ## Deploying to Oracle Cloud with Coolify
 
-This project includes a ready-to-deploy [Dockerfile](file:///e:/code/coup/Dockerfile) (works on both Oracle Cloud **ARM64 Ampere** and **x86_64** instances):
+This project includes a production-ready [Dockerfile](./Dockerfile) compatible with both Oracle Cloud **ARM64 Ampere** and **x86_64** instances:
 
 1. Push this repository to GitHub/GitLab.
-2. In **Coolify**, create a new **Application** from your repo:
+2. In **Coolify**, create a new **Application** from your repository:
    - **Build Pack:** `Dockerfile`
-   - **Port Exposes:** `3000`
-   - **Healthcheck Path:** `/health` (already wired in `Dockerfile` and `server/index.js`)
-3. Attach your domain with **HTTPS (`https://`)** enabled in Coolify—the client automatically uses `wss://` WebSockets when served over HTTPS, with 25-second heartbeats so Traefik/Oracle NAT won't drop idle turns.
-4. Make sure ports `80` and `443` are allowed in your **Oracle Cloud VCN Security List** and VM firewall.
+   - **Port Exposes:** `3000` (reads `process.env.PORT || 3000` at runtime; `HEALTHCHECK` also tracks `${PORT:-3000}`)
+   - **Healthcheck Path:** `/health` (returns JSON `{ ok: true, runtime: "bun", rooms, connectedPlayers }`)
+3. Attach your domain with **HTTPS (`https://`)** enabled in Coolify — the browser automatically upgrades WebSockets to `wss://` when served over HTTPS, and server heartbeats prevent idle Traefik/NAT timeouts.
+4. Ensure ports `80` and `443` (and SSH if needed) are open in your **Oracle Cloud VCN Security List** and VM firewall.
 
 ---
 
@@ -43,45 +59,48 @@ This project includes a ready-to-deploy [Dockerfile](file:///e:/code/coup/Docker
 
 ```text
 coup/
-├── index.html                  # Page layout & modal shells
+├── index.html                  # Page layout, action dock & modal shells
 ├── package.json                # bun start / dev / test scripts
 ├── Dockerfile                  # Coolify production container (oven/bun:1-alpine)
 ├── server/                     # Bun authoritative multiplayer backend
-│   ├── index.js                # Bun.serve HTTP static server, /health & /ws
-│   ├── roomManager.js          # Room creation, join, reconnect tokens, host controls
+│   ├── index.js                # Bun.serve HTTP static server, /health, /ws & shutdown
+│   ├── roomManager.js          # Room CRUD, Quick Play matchmaking, reconnects & bots
 │   └── multiplayerEngine.js    # Authoritative match loop & per-viewer card sanitization
 ├── styles/                     # Modular CSS split by UI area
 │   ├── theme.css               # Colors, fonts, CSS animation vars, app shell
-│   ├── table.css               # Top bar, emerald felt table, action banner, deck
-│   ├── players.css             # AI seats, human HUD, role cards, badges, stamps
+│   ├── table.css               # Top bar, felt table, action banner, main menu, deck
+│   ├── players.css             # Opponent seats, human HUD, role cards, badges, stamps
 │   ├── controls.css            # Bottom action dock, RAID button, reaction buttons
-│   └── overlays.css            # Target dimmer, modals, flying FX layer, popovers
+│   └── overlays.css            # Target dimmer, modals, flying FX layer, turn arrow
 ├── src/
-│   ├── main.js                 # App entry point (Solo startup + ?room= invite link)
+│   ├── main.js                 # App entry point (settings sync, UI bindings, ?room= prefill)
 │   ├── config/                 # Static game definitions & defaults
 │   │   ├── roles.js            # Character roles (BARON, SHADOW, MAGICIAN, BANDITS, COUNTESS)
-│   │   ├── actions.js          # Action hints, costs, mandatory Raid threshold
-│   │   └── settings.js         # Player name, audio, timer, animation speed scales
+│   │   ├── actions.js          # Action hints, costs & mandatory Raid threshold (10 coins)
+│   │   └── settings.js         # Player name, audio, timer & animation speed (localStorage)
 │   ├── state/
-│   │   └── gameState.js        # Match state store, seat rotation & pure helpers
+│   │   └── gameState.js        # Match state store, seat rotation, delay scaling & log helper
 │   ├── network/
 │   │   ├── protocol.js         # Shared WebSocket message constants (CLIENT_MSG / SERVER_MSG)
 │   │   └── multiplayerClient.js# Browser WebSocket controller & remote prompt rendering
 │   ├── audio/
 │   │   └── soundEngine.js      # Web Audio API sound synthesizer
 │   ├── ai/
-│   │   └── aiEngine.js         # AI action, challenge, block & card-choice logic
+│   │   └── aiEngine.js         # AI action, challenge, block & card-choice heuristics
 │   ├── game/
-│   │   ├── rules.js            # Pure rule helpers (shared by client Solo & Bun server!)
+│   │   ├── rules.js            # Pure rule helpers (shared by client & server)
+│   │   ├── actionDescriptors.js# Shared action/block callouts, banners & logs (Solo + Online)
 │   │   ├── spotlightFlow.js    # Solo challenge reveal, termination & Exchange flows
 │   │   └── matchController.js  # Solo turn loop & reaction windows
 │   └── ui/
 │       ├── svgAssets.js        # Inline SVG artwork for cards, avatars, coins & crosshair
 │       ├── cardTemplates.js    # Reusable HTML templates for cards & card backs
+│       ├── spotlightViews.js   # Shared Challenge, Terminate & Exchange HTML templates
 │       ├── banner.js           # Top-center stationary action banner
 │       ├── animations.js       # Flying card/coin FX, turn arrow & countdown ring
 │       ├── cardInspector.js    # Enlarged card modal with role switcher
-│       ├── lobbyModal.js       # Online Multiplayer Create/Join/Host lobby UI
+│       ├── mainMenu.js         # Main Menu (Quick Play, Create Room, Join Room, Reconnect)
+│       ├── lobbyModal.js       # On-board room/Quick Play lobby & in-match Room Info sheet
 │       ├── seatRenderer.js     # Renders rotated player pods, badges, emotes & chat
 │       ├── actionDock.js       # Action buttons, target picker & Pass/Challenge/Block bar
 │       └── modals.js           # Settings, Rules Guide, Match Log & Summary modals
@@ -97,11 +116,14 @@ coup/
 
 | If you want to... | Edit this file |
 | --- | --- |
-| Rename a role or edit rules (applies to Solo + Online) | `src/config/roles.js` |
-| Change action costs or Raid threshold | `src/config/actions.js` |
+| Rename a role or adjust deck copy count (Solo + Online) | `src/config/roles.js` |
+| Change action costs or mandatory Raid threshold | `src/config/actions.js` |
+| Edit action/block banner text & logs (Solo + Online) | `src/game/actionDescriptors.js` |
+| Edit Challenge, Terminate, or Exchange card-picker UI | `src/ui/spotlightViews.js` |
+| Change animation timing defaults or `localStorage` keys | `src/config/settings.js` |
 | Edit WebSocket message types or room limits | `src/network/protocol.js` |
-| Change room join/reconnect/bot-fill behavior | `server/roomManager.js` |
-| Change authoritative online turn resolution | `server/multiplayerEngine.js` |
-| Tune AI bluffing or challenge aggressiveness | `src/ai/aiEngine.js` |
-| Change lobby UI or invite links | `src/ui/lobbyModal.js` |
-| Tweak colors, sizes, or layout | `styles/*.css` |
+| Change Quick Play timing, room join, or bot-fill logic | `server/roomManager.js` |
+| Change authoritative online match resolution | `server/multiplayerEngine.js` |
+| Tune AI bluffing or challenge heuristics | `src/ai/aiEngine.js` |
+| Edit Main Menu or on-board lobby controls | `src/ui/mainMenu.js`, `src/ui/lobbyModal.js` |
+| Tweak colors, sizes, or CSS layout | `styles/*.css` |

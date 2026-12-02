@@ -1,19 +1,19 @@
 /**
  * Multiplayer Room Lobby Controller:
- * - When inside a room pre-match, renders the room lobby DIRECTLY on the game board (no popup!)
- *   where the Host can tap empty seats to add AI Bots or tap Bot seats to remove them.
- * - Keeps #lobby-overlay modal only for Create/Join from Solo table or in-match room info.
+ * - When inside a room pre-match, renders the room lobby directly on the game board (Quick Play
+ *   countdown or invite-room seat configurator where the Host can add/remove AI bots).
+ * - Keeps #lobby-overlay modal strictly as a compact in-match Room Info & Leave sheet;
+ *   if no room is joined yet, delegates back to the unified Main Menu.
  */
 
 import { settings } from '../config/settings.js';
-import { state, uiFlow, escapeHTML } from '../state/gameState.js';
+import { uiFlow, escapeHTML } from '../state/gameState.js';
 import { sfx } from '../audio/soundEngine.js';
 import { mpClient } from '../network/multiplayerClient.js';
 import { setActionBanner } from './banner.js';
 import { getPlayerAvatarSVG, getCardBackDiamondSVG } from './svgAssets.js';
 import { renderRoleCardBackHTML } from './cardTemplates.js';
 
-let prefilledCode = '';
 let quickPlayIntervalId = null;
 
 function stopQuickPlayTick() {
@@ -54,9 +54,12 @@ function updateQuickPlayCountdownDOM(lobby) {
 }
 
 export function openLobbyModal(roomCodePrefill = '') {
-  if (roomCodePrefill) prefilledCode = roomCodePrefill.toUpperCase();
   if (mpClient.roomCode && mpClient.lobby && !mpClient.lobby.inMatch) {
     mpClient.openBoardLobby();
+    return;
+  }
+  if (!mpClient.roomCode || !mpClient.lobby) {
+    if (uiFlow.onOpenMenu) uiFlow.onOpenMenu(roomCodePrefill);
     return;
   }
   renderLobbyModal();
@@ -416,139 +419,52 @@ export function renderLobbyModal() {
   if (!panel) return;
 
   const lobby = mpClient.lobby;
-  const errorBanner = mpClient.errorMsg
-    ? `<div class="bg-rose-950/70 border border-rose-500/70 text-rose-200 text-[11px] font-bold px-2.5 py-1.5 rounded-xl">${escapeHTML(mpClient.errorMsg)}</div>`
-    : '';
-
-  // Compact in-match room info view (only shown if player taps Room pill mid-match)
-  if (lobby && mpClient.roomCode) {
-    const bots = lobby.bots || [];
-    const totalPlayers = lobby.players.length + bots.length;
-    const maxPlayers = lobby.maxPlayers || 5;
-
-    panel.innerHTML = `
-      <div class="flex items-center justify-between mb-3">
-        <h2 class="font-display text-lg font-bold text-amber-300">Room ${escapeHTML(lobby.roomCode)}</h2>
-        <button id="close-lobby" class="w-7 h-7 rounded-full bg-slate-700/80 text-slate-200 font-bold text-xs hover:bg-slate-600">✕</button>
-      </div>
-      <div class="space-y-3 text-xs">
-        ${errorBanner}
-        <div class="bg-slate-900/80 p-2.5 rounded-xl border border-amber-500/35 flex items-center justify-between gap-2">
-          <div>
-            <div class="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Match In Progress (${totalPlayers}/${maxPlayers})</div>
-            <div class="font-display text-xl font-bold text-amber-300 tracking-widest">${escapeHTML(lobby.roomCode)}</div>
-          </div>
-          <button id="btn-copy-invite" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 font-bold text-[11px]">
-            Copy Invite
-          </button>
-        </div>
-        <div class="grid grid-cols-2 gap-2.5">
-          <button id="btn-leave-room" class="react-btn react-challenge h-9 text-xs">Leave Room</button>
-          <button id="btn-hide-lobby" class="react-btn react-block h-9 text-xs">Back to Table</button>
-        </div>
-      </div>
-    `;
-
-    document.getElementById('close-lobby').onclick = () => { sfx.play('click'); closeLobbyModal(); };
-    document.getElementById('btn-hide-lobby').onclick = () => { sfx.play('click'); closeLobbyModal(); };
-    document.getElementById('btn-copy-invite').onclick = e => {
-      sfx.play('click');
-      copyTextWithFeedback(e.currentTarget, getInviteUrl(lobby.roomCode), lobby.roomCode);
-    };
-    document.getElementById('btn-leave-room').onclick = () => {
-      sfx.play('click');
-      mpClient.leaveRoom();
-      closeLobbyModal();
-    };
+  if (!lobby || !mpClient.roomCode) {
+    closeLobbyModal();
     return;
   }
 
-  // Not in a room yet: Create or Join view (opens board lobby automatically once joined)
-  const savedSession = mpClient.getSession();
+  const errorBanner = mpClient.errorMsg
+    ? `<div class="bg-rose-950/70 border border-rose-500/70 text-rose-200 text-[11px] font-bold px-2.5 py-1.5 rounded-xl">${escapeHTML(mpClient.errorMsg)}</div>`
+    : '';
+  const bots = lobby.bots || [];
+  const totalPlayers = lobby.players.length + bots.length;
+  const maxPlayers = lobby.maxPlayers || 5;
+
   panel.innerHTML = `
     <div class="flex items-center justify-between mb-3">
-      <h2 class="font-display text-lg font-bold text-amber-300">Online Multiplayer</h2>
+      <h2 class="font-display text-lg font-bold text-amber-300">Room ${escapeHTML(lobby.roomCode)}</h2>
       <button id="close-lobby" class="w-7 h-7 rounded-full bg-slate-700/80 text-slate-200 font-bold text-xs hover:bg-slate-600">✕</button>
     </div>
-
     <div class="space-y-3 text-xs">
       ${errorBanner}
-
-      <div>
-        <label class="block text-[10px] font-extrabold text-slate-300 mb-1 uppercase tracking-wider">Your Display Name</label>
-        <input id="lobby-player-name" type="text" maxlength="14" value="${escapeHTML(settings.playerName)}"
-          class="w-full px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-600 text-white font-bold focus:outline-none focus:border-amber-400" />
-      </div>
-
-      <button id="btn-create-room" class="react-btn react-pass w-full h-10 text-xs">
-        Create New Room (2–5 Players)
-      </button>
-
-      <div class="bg-slate-900/65 p-3 rounded-xl border border-slate-700/60 space-y-2">
-        <label class="block text-[10px] font-extrabold text-slate-300 uppercase tracking-wider">Join Existing Room</label>
-        <div class="flex gap-2">
-          <input id="lobby-room-code" type="text" maxlength="6" placeholder="CODE" value="${escapeHTML(prefilledCode)}"
-            class="flex-1 px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-600 text-amber-300 font-display font-bold tracking-widest uppercase focus:outline-none focus:border-amber-400" />
-          <button id="btn-join-room" class="react-btn react-block px-4 h-9 text-xs shrink-0">Join</button>
+      <div class="bg-slate-900/80 p-2.5 rounded-xl border border-amber-500/35 flex items-center justify-between gap-2">
+        <div>
+          <div class="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Match In Progress (${totalPlayers}/${maxPlayers})</div>
+          <div class="font-display text-xl font-bold text-amber-300 tracking-widest">${escapeHTML(lobby.roomCode)}</div>
         </div>
-      </div>
-
-      ${savedSession?.roomCode ? `
-        <button id="btn-reconnect-room" class="w-full py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 font-bold text-[11px]">
-          Reconnect to Room ${escapeHTML(savedSession.roomCode)}
+        <button id="btn-copy-invite" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 font-bold text-[11px]">
+          Copy Invite
         </button>
-      ` : ''}
-
-      <div class="text-center text-[10.5px] text-slate-400 pt-1">
-        ${state.mode === 'solo' ? 'Currently in Solo mode.' : 'Ready to join.'}
+      </div>
+      <div class="grid grid-cols-2 gap-2.5">
+        <button id="btn-leave-room" class="react-btn react-challenge h-9 text-xs">Leave Room</button>
+        <button id="btn-hide-lobby" class="react-btn react-block h-9 text-xs">Back to Table</button>
       </div>
     </div>
   `;
 
-  document.getElementById('close-lobby').onclick = () => {
+  document.getElementById('close-lobby').onclick = () => { sfx.play('click'); closeLobbyModal(); };
+  document.getElementById('btn-hide-lobby').onclick = () => { sfx.play('click'); closeLobbyModal(); };
+  document.getElementById('btn-copy-invite').onclick = e => {
     sfx.play('click');
+    copyTextWithFeedback(e.currentTarget, getInviteUrl(lobby.roomCode), lobby.roomCode);
+  };
+  document.getElementById('btn-leave-room').onclick = () => {
+    sfx.play('click');
+    mpClient.leaveRoom();
     closeLobbyModal();
   };
-
-  const getPlayerName = () => {
-    const val = document.getElementById('lobby-player-name').value.trim();
-    if (val) settings.playerName = val;
-    return settings.playerName;
-  };
-
-  document.getElementById('lobby-player-name').oninput = () => {
-    getPlayerName();
-  };
-
-  document.getElementById('btn-create-room').onclick = async () => {
-    sfx.play('click');
-    try {
-      await mpClient.createRoom(getPlayerName());
-    } catch (_) {}
-  };
-
-  document.getElementById('btn-join-room').onclick = async () => {
-    sfx.play('click');
-    const code = document.getElementById('lobby-room-code').value.trim().toUpperCase();
-    if (!code) {
-      mpClient.errorMsg = 'Enter a room code first.';
-      renderLobbyModal();
-      return;
-    }
-    try {
-      await mpClient.joinRoom(code, getPlayerName());
-    } catch (_) {}
-  };
-
-  const reconnectBtn = document.getElementById('btn-reconnect-room');
-  if (reconnectBtn) {
-    reconnectBtn.onclick = async () => {
-      sfx.play('click');
-      try {
-        await mpClient.reconnectSavedSession();
-      } catch (_) {}
-    };
-  }
 }
 
 export function bindLobbyUI({ onSwitchToSolo }) {
@@ -559,7 +475,7 @@ export function bindLobbyUI({ onSwitchToSolo }) {
 
   document.getElementById('btn-lobby').onclick = () => {
     sfx.play('click');
-    if (mpClient.showingBoardLobby && mpClient.roomCode) {
+    if (mpClient.showingBoardLobby && mpClient.roomCode && !mpClient.lobby?.quickPlayActive) {
       copyTextWithFeedback(document.getElementById('match-mode-label'), getInviteUrl(mpClient.roomCode), mpClient.roomCode);
       return;
     }

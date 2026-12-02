@@ -62,10 +62,10 @@ test('countPubliclyKnownRole sums dead table cards plus AI alive cards', () => {
   assert.equal(countPubliclyKnownRole(bot2, 'SHADOW', mockState), 1);
 });
 
-test('aiDecideChallenge always challenges an impossible claim (all 4 copies known)', () => {
+test('aiDecideChallenge always challenges an impossible claim (all copies known)', () => {
   const mockState = makeMockState();
   const bot2 = mockState.players[1];
-  // Never random-challenges with rng = () => 0.99, unless mathematically impossible (4 known)
+  // Never random-challenges with rng = () => 0.99, unless mathematically impossible (all 3+ copies known)
   assert.equal(aiDecideChallenge(bot2, 'BARON', false, false, mockState, () => 0.99), true);
   assert.equal(aiDecideChallenge(bot2, 'MAGICIAN', false, false, mockState, () => 0.99), false);
 });
