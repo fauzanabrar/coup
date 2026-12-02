@@ -130,7 +130,7 @@
   gap: 6px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.25s ease;
+  transition: opacity 0.35s ease;
 }
 
 #action-info-banner.visible {
@@ -225,22 +225,49 @@
   overflow: visible;
 }
 
+.turn-arrow-glow {
+  fill: none;
+  stroke: #4ade80;
+  stroke-width: 8;
+  stroke-linecap: round;
+  opacity: 0.24;
+  filter: blur(2px);
+}
+
 .turn-arrow-path {
   fill: none;
   stroke: url(#arrowGrad);
-  stroke-width: 4;
+  stroke-width: 3.6;
   stroke-linecap: round;
-  filter: drop-shadow(0 0 7px rgba(105, 255, 165, 0.8));
-  stroke-dasharray: 240;
-  stroke-dashoffset: 240;
-  animation: drawArrow var(--arrow-ms) cubic-bezier(0.25, 0.9, 0.35, 1) forwards;
+  filter: drop-shadow(0 0 6px rgba(105, 255, 165, 0.75));
 }
 
-@keyframes drawArrow {
-  0% { stroke-dashoffset: 240; opacity: 0; }
-  20% { opacity: 1; }
-  75% { stroke-dashoffset: 0; opacity: 0.92; }
-  100% { stroke-dashoffset: 0; opacity: 0.45; }
+.turn-origin-dot {
+  fill: #86efac;
+  opacity: 0.55;
+  filter: drop-shadow(0 0 4px rgba(134, 239, 172, 0.8));
+}
+
+.turn-tip-orb {
+  fill: rgba(134, 239, 172, 0.38);
+  filter: blur(1.5px);
+}
+
+.turn-tip-head {
+  fill: #ffffff;
+  stroke: #4ade80;
+  stroke-width: 1;
+  stroke-linejoin: round;
+  filter: drop-shadow(0 0 6px rgba(134, 239, 172, 0.95));
+}
+
+.turn-arrow-settled {
+  animation: arrowBreathe 2.6s ease-in-out infinite;
+}
+
+@keyframes arrowBreathe {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 0.42; }
 }
 
 /* Compact Center Deck (~38x54px) & Small Gold Coin Pile */
@@ -263,7 +290,7 @@
 }
 
 .deck-stack.shuffling {
-  animation: deckShuffle 0.65s ease-in-out;
+  animation: deckShuffle 0.95s ease-in-out;
 }
 
 @keyframes deckShuffle {

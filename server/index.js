@@ -114,12 +114,13 @@ export function createCoupServer(port = PORT, options = {}) {
             sendJson(ws, SERVER_MSG.PONG);
             break;
           case CLIENT_MSG.CREATE_ROOM:
-            createRoom(ws, msg.playerName);
+            createRoom(ws, msg.playerName, { delayScale: options.matchDelayScale });
             break;
           case CLIENT_MSG.QUICK_PLAY:
             quickPlay(ws, msg.playerName, {
               waitMs: options.quickPlayWaitMs,
-              revealMs: options.quickPlayRevealMs
+              revealMs: options.quickPlayRevealMs,
+              delayScale: options.matchDelayScale
             });
             break;
           case CLIENT_MSG.JOIN_ROOM:

@@ -20,7 +20,7 @@ export function renderBottomTrayWaiting(message) {
     tray.innerHTML = `
       <div class="flex items-center justify-between gap-2 h-full px-1">
         <div class="min-w-0">
-          <div class="font-display text-xs font-bold text-rose-300">Eliminated — Spectating</div>
+          <div class="font-display text-xs font-bold text-rose-300">Eliminated</div>
           <div class="text-[10.5px] font-bold text-slate-400 truncate">${escapeHTML(message)}</div>
         </div>
         <button id="btn-spectate-new" class="px-3.5 py-2 rounded-xl font-display font-bold text-xs bg-amber-400 text-slate-950 shadow shrink-0">
@@ -80,8 +80,8 @@ export function renderHumanActionBar() {
   const raidSub = mustRaid ? 'MANDATORY!' : (canRaid ? 'Unblockable' : 'Need 7 🪙');
 
   const defaultHint = mustRaid
-    ? '10+ coins! You MUST launch a RAID (-7 coins) on a player'
-    : 'Your turn — green tags (✓) are cards you actually hold; amber are bluffs';
+    ? '10+ 🪙 — Must RAID (-7)'
+    : 'Pick action (✓ = held, amber = bluff)';
 
   const tray = document.getElementById('bottom-tray');
   tray.innerHTML = `
@@ -177,7 +177,7 @@ function updateTargetSelectionUI() {
     confirmBtn.disabled = false;
     confirmBtn.classList.remove('opacity-50');
   } else {
-    titleEl.textContent = 'Select a target player';
+    titleEl.textContent = 'Select target';
     subEl.textContent = TARGET_ACTION_LABELS[ctx.actionType];
     confirmBtn.disabled = true;
     confirmBtn.classList.add('opacity-50');
@@ -278,8 +278,8 @@ export function promptHumanReaction({
 
       const blockMainLabel = singleRole ? `Block (${ROLES[singleRole].name})` : 'Block';
       const blockSubLabel = singleRole
-        ? (holdsSingle ? 'You hold ✓' : 'Bluff!')
-        : (holdsAnyBlock ? 'You hold ✓' : 'Choose role');
+        ? (holdsSingle ? 'Hold ✓' : 'Bluff')
+        : (holdsAnyBlock ? 'Hold ✓' : 'Pick role');
 
       tray.innerHTML = `
         <div class="reaction-bar-wrap">
@@ -290,12 +290,10 @@ export function promptHumanReaction({
           <div class="reaction-btn-grid">
             <button id="react-btn-pass" class="react-btn react-pass">
               <span class="react-btn-row"><span>👍</span><span>Pass</span></span>
-              <span class="react-btn-sub">Allow</span>
             </button>
             ${canChallenge ? `
               <button id="react-btn-challenge" class="react-btn react-challenge">
                 <span class="react-btn-row"><span>👎</span><span>Challenge</span></span>
-                <span class="react-btn-sub">Catch bluff!</span>
               </button>` : ''}
             ${canBlock ? `
               <button id="react-btn-block" class="react-btn react-block">
@@ -335,7 +333,7 @@ export function promptHumanReaction({
       const tray = document.getElementById('bottom-tray');
       tray.innerHTML = `
         <div class="reaction-bar-wrap">
-          <div class="reaction-prompt-box text-sky-200">Choose role to claim for Block (can be challenged!):</div>
+          <div class="reaction-prompt-box text-sky-200">Block with role:</div>
           <div class="reaction-timer-track">
             <div class="reaction-timer-fill" id="react-timer-fill"></div>
           </div>
@@ -345,7 +343,7 @@ export function promptHumanReaction({
               return `
                 <button class="react-btn react-block text-xs" data-block-role="${roleId}">
                   <span class="react-btn-row">${getRoleIconMini(roleId)}<span>${ROLES[roleId].name}</span></span>
-                  <span class="react-btn-sub ${owned ? 'text-emerald-200' : 'text-amber-200'}">${owned ? 'You hold ✓' : 'Bluff!'}</span>
+                  <span class="react-btn-sub ${owned ? 'text-emerald-200' : 'text-amber-200'}">${owned ? 'Hold ✓' : 'Bluff'}</span>
                 </button>`;
             }).join('')}
             <button id="btn-block-back" class="react-btn bg-slate-700 border border-slate-500 text-xs">

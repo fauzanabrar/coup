@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test';
 
+import { SPEED_SCALE } from '../src/config/settings.js';
 import { getVisualSlot } from '../src/state/gameState.js';
 import { CLIENT_MSG, SERVER_MSG, ROOM_CONFIG } from '../src/network/protocol.js';
 import { sanitizeStateForViewer, MultiplayerMatch } from '../server/multiplayerEngine.js';
@@ -96,6 +97,14 @@ describe('Seat rotation & state sanitization', () => {
     expect(viewForAlice.players[1].cards[0]).toEqual({ alive: true, revealed: false, role: null });
     expect(viewForAlice.players[1].cards[1]).toEqual({ alive: false, revealed: true, role: 'BANDITS' });
   });
+  test('default animation speed scale slows gameplay for clearer reading', () => {
+    expect(SPEED_SCALE.slow).toBe(1.5);
+    const prodMatch = new MultiplayerMatch(
+      { code: 'PROD1', seats: [{ seatId: 1, name: 'A', connected: true }, { seatId: 2, name: 'B', connected: true }], bots: [] },
+      { sendToSeat: () => {}, broadcast: () => {}, onMatchFinished: () => {} }
+    );
+    expect(prodMatch.delayScale).toBe(1.0);
+  });
 });
 
 function createMessageQueue(ws) {
@@ -137,7 +146,7 @@ function createMessageQueue(ws) {
 
 describe('Bun WebSocket Multiplayer Integration', () => {
   test('serves static assets, /health, room creation, joining, and sanitized match start', async () => {
-    const server = createCoupServer(0);
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
     const baseUrl = `http://127.0.0.1:${server.port}`;
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
 
@@ -216,7 +225,7 @@ describe('Bun WebSocket Multiplayer Integration', () => {
   }, 15000);
 
   test('separates Challenge window before Block window on targeted attacks (Steal)', async () => {
-    const server = createCoupServer(0);
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const ws2 = new WebSocket(wsUrl);
@@ -282,6 +291,7 @@ describe('Official Coup Assassinate coin rules', () => {
   function setupDeterministicMatch(aliceCards, bobCards, onPrompt) {
     const room = {
       code: 'TST01',
+      delayScale: 0.2,
       fillWithBots: false,
       lastMatchId: 0,
       seats: [
@@ -348,7 +358,7 @@ describe('Official Coup Assassinate coin rules', () => {
 
 describe('Room Lobby 2-5 Players & Host Bot Controls', () => {
   test('host can add/remove bots up to 5 players, requires >= 2 players to start, and can start 5-player match', async () => {
-    const server = createCoupServer(0);
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const ws2 = new WebSocket(wsUrl);
@@ -427,7 +437,7 @@ describe('Quick Play Matchmaking Queue', () => {
 
   test('fills with random bots (1-4) and starts match when no other player joins', async () => {
     clearAllRooms();
-    const server = createCoupServer(0, { quickPlayWaitMs: 220, quickPlayRevealMs: 60 });
+    const server = createCoupServer(0, { quickPlayWaitMs: 220, quickPlayRevealMs: 60, matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const q1 = createMessageQueue(ws1);
@@ -467,7 +477,7 @@ describe('Quick Play Matchmaking Queue', () => {
 
   test('matches two players who click Quick Play within the wait window without adding bots', async () => {
     clearAllRooms();
-    const server = createCoupServer(0, { quickPlayWaitMs: 350, quickPlayRevealMs: 60 });
+    const server = createCoupServer(0, { quickPlayWaitMs: 350, quickPlayRevealMs: 60, matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const ws2 = new WebSocket(wsUrl);
@@ -512,7 +522,7 @@ describe('Quick Play Matchmaking Queue', () => {
 
   test('cancelling Quick Play cleans up the queue cleanly without starting a phantom match', async () => {
     clearAllRooms();
-    const server = createCoupServer(0, { quickPlayWaitMs: 250, quickPlayRevealMs: 50 });
+    const server = createCoupServer(0, { quickPlayWaitMs: 250, quickPlayRevealMs: 50, matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const q1 = createMessageQueue(ws1);

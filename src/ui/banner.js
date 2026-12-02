@@ -12,7 +12,11 @@ export function setActionBanner({ icon = '🃏', phase = '', main = '', sub = ''
     phaseEl.style.display = phase ? 'inline-flex' : 'none';
   }
   document.getElementById('banner-main').textContent = main;
-  document.getElementById('banner-sub').textContent = sub;
+  const subEl = document.getElementById('banner-sub');
+  if (subEl) {
+    subEl.textContent = sub;
+    subEl.style.display = sub ? '' : 'none';
+  }
   banner.className = `tone-${tone}${visible ? ' visible' : ''}`;
 }
 

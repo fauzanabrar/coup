@@ -146,7 +146,7 @@ function detachSocketFromCurrentRoom(ws) {
   leaveRoom(ws, true);
 }
 
-export function createRoom(ws, playerName) {
+export function createRoom(ws, playerName, options = {}) {
   detachSocketFromCurrentRoom(ws);
 
   const code = generateRoomCode();
@@ -163,6 +163,7 @@ export function createRoom(ws, playerName) {
     code,
     hostSeatId: 1,
     isQuickPlay: false,
+    delayScale: typeof options.delayScale === 'number' ? options.delayScale : 1.0,
     quickPlayTimer: null,
     quickPlayLaunchTimer: null,
     quickPlayDeadline: null,
@@ -434,6 +435,7 @@ export function quickPlay(ws, playerName, options = {}) {
     code,
     hostSeatId: 1,
     isQuickPlay: true,
+    delayScale: typeof options.delayScale === 'number' ? options.delayScale : 1.0,
     quickPlayWaitMs: waitMs,
     quickPlayRevealMs: revealMs,
     quickPlayDeadline: Date.now() + waitMs,

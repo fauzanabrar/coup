@@ -40,16 +40,16 @@ function updateQuickPlayCountdownDOM(lobby) {
 
   const humanCount = lobby?.players?.length || 1;
   const subText = humanCount >= 2
-    ? `Starting in ${secLeft}s (waiting for more players)...`
-    : `Random bots will join if none found in ${secLeft}s`;
+    ? `Starting in ${secLeft}s`
+    : `Bots join in ${secLeft}s if empty`;
   const bannerSubEl = document.getElementById('banner-sub');
   if (bannerSubEl) bannerSubEl.textContent = subText;
 
   const trayHintEl = document.getElementById('quickplay-tray-hint');
   if (trayHintEl) {
     trayHintEl.textContent = humanCount >= 2
-      ? `Match starts in ${secLeft}s with joined players`
-      : `Searching for players (${secLeft}s) — bots fill automatically if none`;
+      ? `Starting in ${secLeft}s...`
+      : `Waiting (${secLeft}s)...`;
   }
 }
 
@@ -130,15 +130,15 @@ export function renderBoardLobby() {
     if (isQuickPlay) {
       if (bots.length > 0) {
         centerCard.innerHTML = `
-          <div class="lobby-center-label text-emerald-300">Bots Joined!</div>
+          <div class="lobby-center-label text-emerald-300">Bots Joined</div>
           <div class="quickplay-countdown-num text-emerald-300">${bots.length} Bot${bots.length > 1 ? 's' : ''}</div>
           <div class="quickplay-bar-track"><div class="quickplay-bar-fill quickplay-bar-done" style="width:100%"></div></div>
-          <div class="quickplay-status-text text-emerald-200">Starting ${totalPlayers}P match...</div>
+          <div class="quickplay-status-text text-emerald-200">Starting ${totalPlayers}P...</div>
         `;
       } else {
         const statusMsg = lobby.players.length >= 2
-          ? `${lobby.players.length}/${maxPlayers} players matched`
-          : 'Waiting for players...';
+          ? `${lobby.players.length}/${maxPlayers} matched`
+          : 'Waiting...';
         centerCard.innerHTML = `
           <div class="lobby-center-label text-sky-300">Quick Play</div>
           <div class="quickplay-countdown-num" id="quickplay-countdown-sec">${secLeft}s</div>
@@ -171,7 +171,7 @@ export function renderBoardLobby() {
       icon: '⚠️',
       phase: isQuickPlay ? 'QUICK PLAY' : `ROOM ${lobby.roomCode}`,
       main: mpClient.errorMsg,
-      sub: isQuickPlay ? 'Try again or cancel matchmaking' : 'Tap empty + seat to add Bot or share code',
+      sub: '',
       tone: 'challenge'
     });
   } else if (isQuickPlay) {
@@ -179,24 +179,24 @@ export function renderBoardLobby() {
       setActionBanner({
         icon: '🤖',
         phase: 'QUICK PLAY',
-        main: `No other players — ${bots.length} AI Bot${bots.length > 1 ? 's' : ''} joined!`,
-        sub: 'Dealing cards shortly...',
+        main: `${bots.length} AI Bot${bots.length > 1 ? 's' : ''} joined`,
+        sub: 'Starting...',
         tone: 'income'
       });
     } else if (lobby.players.length >= 2) {
       setActionBanner({
         icon: '⚡',
         phase: 'QUICK PLAY',
-        main: `${lobby.players.length}/${maxPlayers} Players Matched!`,
-        sub: `Starting in ${secLeft}s (waiting for more players)...`,
+        main: `${lobby.players.length}/${maxPlayers} Matched`,
+        sub: `Starting in ${secLeft}s`,
         tone: 'block'
       });
     } else {
       setActionBanner({
         icon: '⚡',
         phase: 'QUICK PLAY',
-        main: `Searching for Players (${lobby.players.length}/${maxPlayers})...`,
-        sub: `Random bots will join if none found in ${secLeft}s`,
+        main: `Finding Players (${lobby.players.length}/${maxPlayers})`,
+        sub: `Bots join in ${secLeft}s if empty`,
         tone: 'block'
       });
     }
@@ -204,8 +204,8 @@ export function renderBoardLobby() {
     setActionBanner({
       icon: '🌐',
       phase: `ROOM ${lobby.roomCode}`,
-      main: `${totalPlayers}/${maxPlayers} Players • ${totalPlayers < minPlayers ? 'Need 2+ to start' : 'Ready!'}`,
-      sub: canAddBot ? 'Tap any + seat on board to add AI Bot' : 'Table full (5/5) — ready to start!',
+      main: `${totalPlayers}/${maxPlayers} Players`,
+      sub: totalPlayers < minPlayers ? 'Need 2+ players' : 'Ready',
       tone: 'block'
     });
   } else {
@@ -213,8 +213,8 @@ export function renderBoardLobby() {
     setActionBanner({
       icon: '🌐',
       phase: `ROOM ${lobby.roomCode}`,
-      main: `${totalPlayers}/${maxPlayers} Players in Lobby`,
-      sub: `Waiting for ${hostPlayer ? hostPlayer.name : 'Host'} to start...`,
+      main: `${totalPlayers}/${maxPlayers} Players`,
+      sub: `Waiting for ${hostPlayer ? hostPlayer.name : 'Host'}`,
       tone: 'block'
     });
   }
@@ -304,7 +304,7 @@ export function renderBoardLobby() {
           <div class="mini-card"><div class="mini-card-back">${getCardBackDiamondSVG(10, 14, 2.2)}</div></div>
         </div>
         <div class="lobby-seat-tag ${isHost ? 'lobby-tag-remove' : 'lobby-tag-ready'}">
-          ${isHost ? '✕ Remove Bot' : isQuickPlay ? 'Bot Joined' : escapeHTML(bot.personality)}
+          ${isHost ? '✕ Remove' : isQuickPlay ? 'Bot' : escapeHTML(bot.personality)}
         </div>
       `;
       if (isHost) {
@@ -327,7 +327,7 @@ export function renderBoardLobby() {
         <span class="seat-lobby-plus">${canAddBot ? '+' : isQuickPlay ? '⏳' : '•'}</span>
       </div>
       <div class="lobby-seat-tag ${canAddBot ? 'lobby-tag-add' : 'lobby-tag-wait'}">
-        ${canAddBot ? '+ Add Bot' : isQuickPlay ? 'Searching...' : 'Open Seat'}
+        ${canAddBot ? '+ Bot' : isQuickPlay ? 'Waiting...' : 'Empty'}
       </div>
     `;
     if (canAddBot) {
@@ -343,10 +343,10 @@ export function renderBoardLobby() {
   if (tray) {
     if (isQuickPlay) {
       const trayHint = bots.length > 0
-        ? `Added ${bots.length} random AI bot${bots.length > 1 ? 's' : ''} — starting match...`
+        ? `${bots.length} bot${bots.length > 1 ? 's' : ''} joined — starting...`
         : lobby.players.length >= 2
-          ? `Match starts in ${secLeft}s with joined players`
-          : `Searching for players (${secLeft}s) — bots fill automatically if none`;
+          ? `Starting in ${secLeft}s...`
+          : `Waiting (${secLeft}s)...`;
 
       tray.innerHTML = `
         <div class="reaction-bar-wrap">
@@ -356,15 +356,14 @@ export function renderBoardLobby() {
           <div class="reaction-btn-grid">
             <button id="btn-board-leave" class="react-btn react-challenge">
               <span class="react-btn-row"><span>✕</span><span>Cancel Quick Play</span></span>
-              <span class="react-btn-sub">Back to menu</span>
             </button>
           </div>
         </div>
       `;
     } else {
       const hintText = isHost
-        ? `Tap empty + seats on the board to add AI Bot (${totalPlayers}/${maxPlayers} players)`
-        : `Waiting for host to start match (${totalPlayers}/${maxPlayers} players)`;
+        ? `Tap + on empty seat to add Bot`
+        : `Waiting for host`;
 
       tray.innerHTML = `
         <div class="reaction-bar-wrap">
@@ -374,12 +373,10 @@ export function renderBoardLobby() {
           <div class="reaction-btn-grid">
             <button id="btn-board-leave" class="react-btn react-challenge">
               <span class="react-btn-row"><span>🚪</span><span>Leave Room</span></span>
-              <span class="react-btn-sub">Back to menu</span>
             </button>
             ${isHost ? `
               <button id="btn-board-start" class="react-btn react-pass ${!canStart ? 'opacity-45' : ''}" ${!canStart ? 'disabled' : ''}>
-                <span class="react-btn-row"><span>▶</span><span>${canStart ? `Start Match (${totalPlayers}P)` : 'Need 2+ Players'}</span></span>
-                <span class="react-btn-sub">${canStart ? 'Deal cards & begin' : 'Add Bot or friend'}</span>
+                <span class="react-btn-row"><span>▶</span><span>${canStart ? `Start (${totalPlayers}P)` : 'Need 2+'}</span></span>
               </button>
             ` : ''}
           </div>

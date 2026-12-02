@@ -4,13 +4,13 @@
  */
 
 export const ACTION_HINTS = {
-  STEAL: 'Steal +2 — Claim BANDITS (target loses up to 2 coins; blocked by BANDITS/MAGICIAN)',
-  ASSASSINATE: 'Assassinate -3 — Claim SHADOW (target loses 1 card; blocked by COUNTESS)',
-  EXCHANGE: 'Exchange — Claim MAGICIAN (draw 2 cards, keep yours, return 2)',
-  INCOME: 'Income +1 — Safe gain of 1 coin (cannot be blocked or challenged)',
-  FOREIGN_AID: 'Foreign Aid +2 — Gain 2 coins (anyone claiming BARON can block)',
-  TAX: 'Tax +3 — Claim BARON (gain 3 coins; cannot be blocked)',
-  RAID: 'RAID -7 — Unblockable Coup! Target loses 1 card. Mandatory at 10+ coins'
+  STEAL: 'Steal +2 • Claims Bandits (Blk: Bandits/Magician)',
+  ASSASSINATE: 'Kill -3 • Claims Shadow (Blk: Countess)',
+  EXCHANGE: 'Swap 2 • Claims Magician',
+  INCOME: 'Income +1 • Safe',
+  FOREIGN_AID: 'Aid +2 • Baron blocks',
+  TAX: 'Tax +3 • Claims Baron',
+  RAID: 'RAID -7 • Unblockable (Must at 10+ 🪙)'
 };
 
 export const ACTION_LABELS = {
@@ -24,9 +24,9 @@ export const ACTION_LABELS = {
 };
 
 export const TARGET_ACTION_LABELS = {
-  STEAL: 'Steal up to 2 coins (Claims BANDITS)',
-  ASSASSINATE: 'Pay 3 coins to Assassinate (Claims SHADOW)',
-  RAID: 'Pay 7 coins for unblockable RAID'
+  STEAL: 'Steal +2 (Bandits)',
+  ASSASSINATE: 'Assassinate -3 (Shadow)',
+  RAID: 'RAID -7 (Unblockable)'
 };
 
 export const ACTION_COSTS = {

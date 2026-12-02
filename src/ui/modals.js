@@ -52,13 +52,13 @@ export function syncSpeedButtons() {
 export function renderRulesModal() {
   document.getElementById('rules-body').innerHTML = `
     <div class="bg-slate-900/70 p-2.5 rounded-xl border border-amber-500/30 space-y-1">
-      <div class="font-display text-xs font-bold text-amber-300">How to Play Coup (2–5 Players)</div>
-      <p>Start with <strong>2 hidden cards</strong> (15-card deck: 3 per role) &amp; <strong>2 coins</strong> (1st player starts with 1 coin in 2-player games). Last survivor wins!</p>
-      <p>• <strong>Bluff &amp; Challenge:</strong> Claim any role action or block. Anyone can challenge <em>before</em> a block occurs — truth wins &amp; swaps the card with the deck; a bluff loses 1 card.</p>
-      <p>• <strong>Assassinate Cost:</strong> Costs 3 coins upfront — <strong>refunded</strong> if caught bluffing by a challenge, <strong>lost</strong> if blocked by Countess.</p>
-      <p>• <strong>General Actions:</strong> <strong>Income +1</strong> (safe), <strong>Foreign Aid +2</strong> (Baron blocks), <strong>RAID -7</strong> (unblockable; <strong>mandatory at 10+ coins</strong>).</p>
+      <div class="font-display text-xs font-bold text-amber-300">Rules (2–5 Players)</div>
+      <p>• <strong>Start:</strong> 2 cards &amp; 2 coins (1st player starts with 1 coin in 2P). Last survivor wins.</p>
+      <p>• <strong>Bluff &amp; Challenge:</strong> Claim any role; anyone can Challenge before Block. Truth swaps card; bluff loses 1 card.</p>
+      <p>• <strong>Assassinate (-3 🪙):</strong> Refunded if caught by Challenge; spent if blocked by Countess.</p>
+      <p>• <strong>Actions:</strong> Income +1 (safe), Foreign Aid +2 (Baron blocks), RAID -7 (unblockable; <strong>must at 10+ 🪙</strong>).</p>
     </div>
-    <div class="font-display text-xs font-bold text-amber-300 pt-1">The 5 Character Roles</div>
+    <div class="font-display text-xs font-bold text-amber-300 pt-1">Characters (3 each)</div>
     ${ROLE_ORDER.map(rid => {
       const r = ROLES[rid];
       return `
@@ -69,7 +69,6 @@ export function renderRulesModal() {
           <div class="min-w-0">
             <div class="font-display text-xs font-bold text-white flex items-center gap-1">${getRoleIconMini(rid)} ${r.name}</div>
             <div class="text-[10px] font-extrabold text-emerald-300">${r.actionName} • <span class="text-sky-300">${r.blockName}</span></div>
-            <div class="text-[10px] text-slate-300 leading-snug mt-0.5">${r.desc}</div>
           </div>
         </div>`;
     }).join('')}

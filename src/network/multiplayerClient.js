@@ -17,6 +17,7 @@ import {
   triggerDeckShuffleAnim,
   triggerArenaShake,
   showTurnArrow,
+  clearTurnArrow,
   startTimerRing,
   stopTimer
 } from '../ui/animations.js';
@@ -211,6 +212,7 @@ class MultiplayerClient {
     state.players = [];
     state.matchId += 1;
     stopTimer();
+    clearTurnArrow();
     closeTargetSelection();
     const centerHub = document.getElementById('center-hub');
     if (centerHub) centerHub.style.display = '';
@@ -248,6 +250,7 @@ class MultiplayerClient {
     uiFlow.pendingHumanResolver = null;
 
     stopTimer();
+    clearTurnArrow();
     closeTargetSelection();
     const arrowLayer = document.getElementById('turn-arrow-layer');
     if (arrowLayer) arrowLayer.innerHTML = '';
@@ -276,6 +279,7 @@ class MultiplayerClient {
     state.mySeatId = mySeatId;
     uiFlow.pendingHumanResolver = null;
     stopTimer();
+    clearTurnArrow();
     closeTargetSelection();
     document.getElementById('spotlight-overlay').classList.remove('active');
     document.getElementById('summary-overlay').classList.remove('active');
@@ -384,9 +388,9 @@ class MultiplayerClient {
           const activePlayer = state.players[state.turnIndex];
           if (activePlayer) {
             if (state.turnAction) {
-              renderBottomTrayWaiting(`Waiting on ${activePlayer.name}'s ${state.turnAction.text}...`);
+              renderBottomTrayWaiting(`${activePlayer.name}: ${state.turnAction.text}`);
             } else if (activePlayer.id !== state.mySeatId) {
-              renderBottomTrayWaiting(`${activePlayer.name}'s turn — choosing an action...`);
+              renderBottomTrayWaiting(`${activePlayer.name} choosing...`);
             }
           }
         }
@@ -497,9 +501,6 @@ class MultiplayerClient {
           <div class="text-xs font-extrabold text-slate-200 mt-0.5">
             ${escapeHTML(msg.contextLabel)} • Claimed ${ROLES[msg.claimedRole].name}
           </div>
-          <div class="text-[11px] font-bold text-emerald-300 mt-1">
-            ${escapeHTML(msg.defenderName)} reveals a card...
-          </div>
         </div>
         <div class="flex items-center justify-center gap-4 my-3">
           ${msg.cardsMeta.map((c, idx) => {
@@ -522,8 +523,8 @@ class MultiplayerClient {
       content.innerHTML = `
         <div class="mb-2">
           <div class="font-display text-base font-bold text-amber-200 drop-shadow">${escapeHTML(msg.headline)}</div>
-          <div class="text-xs font-extrabold text-slate-300 mt-0.5">${escapeHTML(msg.subline || '')}</div>
-          <div class="text-[11px] font-bold text-rose-300 mt-1">${escapeHTML(msg.victimName)} selects a card to lose...</div>
+          ${msg.subline ? `<div class="text-xs font-extrabold text-slate-300 mt-0.5">${escapeHTML(msg.subline)}</div>` : ''}
+          <div class="text-[11px] font-bold text-rose-300 mt-1">${escapeHTML(msg.victimName)} choosing...</div>
         </div>
         <div class="flex items-center justify-center gap-4 my-3">
           ${msg.cardsMeta.map(c => {
@@ -558,7 +559,7 @@ class MultiplayerClient {
       stopTimer();
       uiFlow.pendingHumanResolver = null;
       this.send(CLIENT_MSG.TURN_ACTION, { actionType: action.type, targetId: action.targetId });
-      renderBottomTrayWaiting('Declaring action...');
+      renderBottomTrayWaiting('Sending...');
     };
     startTimerRing(
       state.mySeatId,
@@ -566,7 +567,7 @@ class MultiplayerClient {
       () => {
         closeTargetSelection();
         uiFlow.pendingHumanResolver = null;
-        renderBottomTrayWaiting('Time expired — auto-resolving turn...');
+        renderBottomTrayWaiting('Time up...');
       },
       null,
       true
@@ -584,7 +585,7 @@ class MultiplayerClient {
     })
       .then(choice => {
         this.send(CLIENT_MSG.REACTION, { decision: choice.decision, role: choice.role });
-        renderBottomTrayWaiting('Reaction sent — waiting for table...');
+        renderBottomTrayWaiting('Sent...');
       })
       .catch(() => {});
   }
@@ -600,7 +601,7 @@ class MultiplayerClient {
         <div class="mb-2">
           <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(msg.headline)}</div>
           ${msg.subline ? `<div class="text-[11px] font-bold text-slate-300 mt-0.5">${escapeHTML(msg.subline)}</div>` : ''}
-          <div class="text-xs font-extrabold text-amber-200 mt-1">Choose 1 alive card to lose</div>
+          <div class="text-xs font-extrabold text-amber-200 mt-1">Choose 1 card to lose</div>
           <div class="reaction-timer-track mt-2 max-w-[240px] mx-auto">
             <div class="reaction-timer-fill" id="spotlight-timer-fill"></div>
           </div>
@@ -614,13 +615,13 @@ class MultiplayerClient {
               <div class="flex flex-col items-center gap-1.5">
                 ${renderRoleCardHTML(card, `card-lg ${selClass}`, attrs)}
                 <span class="text-[10px] font-bold ${card.alive ? 'text-slate-300' : 'text-slate-500'} max-w-[104px] leading-tight">
-                  ${card.alive ? escapeHTML(role.shortEffect) : 'Already lost'}
+                  ${card.alive ? escapeHTML(role.shortEffect) : 'Lost'}
                 </span>
               </div>`;
           }).join('')}
         </div>
         <button id="btn-remote-sac-confirm" class="react-btn react-pass w-44 ${selected === null ? 'opacity-50' : ''}" ${selected === null ? 'disabled' : ''}>
-          Confirm Sacrifice
+          Confirm
         </button>
       `;
 
@@ -663,7 +664,7 @@ class MultiplayerClient {
         <div class="mb-2">
           <div class="font-display text-base font-bold text-purple-300 drop-shadow">Magician Exchange</div>
           <div class="text-xs font-extrabold text-amber-200 mt-0.5">
-            Choose ${msg.keepCount} card${msg.keepCount > 1 ? 's' : ''} to keep (${selectedSet.size}/${msg.keepCount}) — others return to deck
+            Keep ${msg.keepCount} card${msg.keepCount > 1 ? 's' : ''} (${selectedSet.size}/${msg.keepCount})
           </div>
           <div class="reaction-timer-track mt-2 max-w-[240px] mx-auto">
             <div class="reaction-timer-fill" id="spotlight-timer-fill"></div>
@@ -677,7 +678,7 @@ class MultiplayerClient {
             return `
               <div class="flex flex-col items-center gap-1">
                 <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${fromHand ? 'bg-slate-700 text-slate-200' : 'bg-purple-500/30 border border-purple-400/60 text-purple-200'}">
-                  ${fromHand ? 'In Hand' : 'New Draw'}
+                  ${fromHand ? 'Hand' : 'Drawn'}
                 </span>
                 ${renderRoleCardHTML({ role: roleId, alive: true }, isSel ? 'selectable-card' : '', `data-remote-ex-idx="${idx}"`)}
                 <span class="text-[9px] font-bold text-slate-300 max-w-[68px] leading-tight">${escapeHTML(role.shortEffect)}</span>
@@ -685,7 +686,7 @@ class MultiplayerClient {
           }).join('')}
         </div>
         <button id="btn-remote-ex-confirm" class="react-btn react-pass w-48 ${!done ? 'opacity-50' : ''}" ${!done ? 'disabled' : ''}>
-          Confirm Exchange
+          Confirm
         </button>
       `;
 
@@ -727,6 +728,7 @@ class MultiplayerClient {
 
   handleMatchOver(msg) {
     stopTimer();
+    clearTurnArrow();
     const winner = getPlayer(msg.winnerId);
     const humanWon = msg.winnerId === state.mySeatId;
     sfx.play(humanWon ? 'victory' : 'defeat');
@@ -735,7 +737,7 @@ class MultiplayerClient {
     tray.innerHTML = `
       <div class="flex flex-col items-center justify-center gap-1.5 h-full">
         <div class="font-display text-xs font-bold ${humanWon ? 'text-amber-300' : 'text-rose-300'}">
-          ${humanWon ? 'You outbluffed the entire table!' : `${escapeHTML(msg.winnerName)} claimed victory!`}
+          ${humanWon ? 'Victory!' : `${escapeHTML(msg.winnerName)} Wins`}
         </div>
         <div class="grid grid-cols-2 gap-2 w-full max-w-[260px]">
           <button id="btn-end-continue" class="react-btn react-pass h-9 text-xs">Summary</button>

@@ -31,8 +31,8 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
   setActionBanner({
     icon: '⚔️',
     phase: 'CHALLENGE',
-    main: `${challenger.name} challenges ${defender.name}!`,
-    sub: `Checking ${defender.name} for ${ROLES[claimedRole].name} (${contextLabel})`,
+    main: `${challenger.name} vs ${defender.name}`,
+    sub: `${ROLES[claimedRole].name} (${contextLabel})`,
     tone: 'challenge'
   });
   addLog(
@@ -51,9 +51,6 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
         </div>
         <div class="text-xs font-extrabold text-slate-200 mt-0.5">
           ${escapeHTML(contextLabel)} • Claimed ${ROLES[claimedRole].name}
-        </div>
-        <div class="text-[11px] font-bold text-emerald-300 mt-1">
-          ${escapeHTML(defender.name)} reveals a card...
         </div>
       </div>
       <div class="flex items-center justify-center gap-4 my-3">
@@ -74,7 +71,7 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
 
   overlay.classList.add('active');
   renderCards(-1, false);
-  await delay(1300, matchId);
+  await delay(1750, matchId);
 
   if (hasCard) {
     sfx.play('winReveal');
@@ -82,7 +79,7 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
     addLog(`${defender.name} proved ${ROLES[claimedRole].name}! ${challenger.name} loses the challenge.`, 'win');
     if (challenger.isHuman) state.stats.humanChallengesLost++;
     if (defender.isHuman) state.stats.humanChallengesWon++;
-    await delay(1400, matchId);
+    await delay(1850, matchId);
     hideSpotlight();
 
     // Return proven card to deck, shuffle, and deal a replacement
@@ -90,23 +87,23 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
       icon: '🔄',
       phase: 'PROVED',
       main: `${defender.name} proved ${ROLES[claimedRole].name}`,
-      sub: `Swapping card with deck • ${challenger.name} loses 1 card`,
+      sub: `${challenger.name} loses 1 card`,
       tone: 'neutral'
     });
     animateFlyingCard(defender.id, 'center');
     const oldRole = defender.cards[matchingIndex].role;
     state.deck.push(oldRole);
     state.deck = shuffleArray(state.deck);
-    await delay(650, matchId);
+    await delay(950, matchId);
     triggerDeckShuffleAnim();
 
     const newRole = state.deck.pop();
     defender.cards[matchingIndex] = { role: newRole, alive: true, revealed: defender.isHuman };
     animateFlyingCard('center', defender.id);
     renderAllSeats();
-    await delay(1200, matchId);
+    await delay(1450, matchId);
 
-    await terminateOneCard(challenger, `${challenger.name} loses the challenge`, `Failed challenge against ${defender.name}`);
+    await terminateOneCard(challenger, `${challenger.name} loses challenge`, `Against ${defender.name}`);
     return true;
   }
 
@@ -115,7 +112,7 @@ export async function runChallengeSpotlight(challenger, defender, claimedRole, c
   if (defender.isHuman) state.stats.humanChallengesLost++;
 
   hideSpotlight();
-  await terminateOneCard(defender, `${defender.name} caught bluffing!`, `Did not hold ${ROLES[claimedRole].name}`);
+  await terminateOneCard(defender, `${defender.name} caught bluffing`, `No ${ROLES[claimedRole].name}`);
   return false;
 }
 
@@ -128,7 +125,7 @@ function promptHumanCardToTerminate(victim, headline, subline, matchId) {
         <div class="mb-2">
           <div class="font-display text-base font-bold text-rose-300 drop-shadow">${escapeHTML(headline)}</div>
           <div class="text-[11px] font-bold text-slate-300 mt-0.5">${escapeHTML(subline)}</div>
-          <div class="text-xs font-extrabold text-amber-200 mt-1">Choose 1 alive card to lose</div>
+          <div class="text-xs font-extrabold text-amber-200 mt-1">Choose 1 card to lose</div>
         </div>
         <div class="flex items-start justify-center gap-4 my-3">
           ${victim.cards.map((card, idx) => {
@@ -139,13 +136,13 @@ function promptHumanCardToTerminate(victim, headline, subline, matchId) {
               <div class="flex flex-col items-center gap-1.5">
                 ${renderRoleCardHTML(card, `card-lg ${selClass}`, attrs)}
                 <span class="text-[10px] font-bold ${card.alive ? 'text-slate-300' : 'text-slate-500'} max-w-[104px] leading-tight">
-                  ${card.alive ? escapeHTML(role.shortEffect) : 'Already lost'}
+                  ${card.alive ? escapeHTML(role.shortEffect) : 'Lost'}
                 </span>
               </div>`;
           }).join('')}
         </div>
         <button id="btn-sac-confirm" class="react-btn react-pass w-44 ${selected === null ? 'opacity-50' : ''}" ${selected === null ? 'disabled' : ''}>
-          Confirm Sacrifice
+          Confirm
         </button>
       `;
 
@@ -195,7 +192,7 @@ export async function terminateOneCard(victim, headline, subline) {
       <div class="mb-2">
         <div class="font-display text-base font-bold text-amber-200 drop-shadow">${escapeHTML(headline)}</div>
         <div class="text-xs font-extrabold text-slate-300 mt-0.5">${escapeHTML(subline)}</div>
-        <div class="text-[11px] font-bold text-rose-300 mt-1">${escapeHTML(victim.name)} selects a card to lose...</div>
+        <div class="text-[11px] font-bold text-rose-300 mt-1">${escapeHTML(victim.name)} choosing...</div>
       </div>
       <div class="flex items-center justify-center gap-4 my-3">
         ${victim.cards.map(card => {
@@ -204,7 +201,7 @@ export async function terminateOneCard(victim, headline, subline) {
         }).join('')}
       </div>
     `;
-    await delay(1300, matchId);
+    await delay(1650, matchId);
   }
 
   // Flip the chosen card face-up and slam the TERMINATED stamp
@@ -245,9 +242,9 @@ export async function terminateOneCard(victim, headline, subline) {
   }
 
   renderAllSeats();
-  await delay(1400, matchId);
+  await delay(1850, matchId);
   hideSpotlight();
-  await delay(1200, matchId);
+  await delay(1450, matchId);
 }
 
 function promptHumanExchangeChoice(pool, handCount, keepCount, matchId) {
@@ -263,7 +260,7 @@ function promptHumanExchangeChoice(pool, handCount, keepCount, matchId) {
         <div class="mb-2">
           <div class="font-display text-base font-bold text-purple-300 drop-shadow">Magician Exchange</div>
           <div class="text-xs font-extrabold text-amber-200 mt-0.5">
-            Choose ${keepCount} card${keepCount > 1 ? 's' : ''} to keep (${selectedSet.size}/${keepCount}) — others return to deck
+            Keep ${keepCount} card${keepCount > 1 ? 's' : ''} (${selectedSet.size}/${keepCount})
           </div>
         </div>
         <div class="flex flex-wrap items-start justify-center gap-3 my-3">
@@ -274,7 +271,7 @@ function promptHumanExchangeChoice(pool, handCount, keepCount, matchId) {
             return `
               <div class="flex flex-col items-center gap-1">
                 <span class="text-[9px] font-extrabold px-1.5 py-0.5 rounded-full ${fromHand ? 'bg-slate-700 text-slate-200' : 'bg-purple-500/30 border border-purple-400/60 text-purple-200'}">
-                  ${fromHand ? 'In Hand' : 'New Draw'}
+                  ${fromHand ? 'Hand' : 'Drawn'}
                 </span>
                 ${renderRoleCardHTML({ role: roleId, alive: true }, isSel ? 'selectable-card' : '', `data-ex-idx="${idx}"`)}
                 <span class="text-[9px] font-bold text-slate-300 max-w-[68px] leading-tight">${escapeHTML(role.shortEffect)}</span>
@@ -282,7 +279,7 @@ function promptHumanExchangeChoice(pool, handCount, keepCount, matchId) {
           }).join('')}
         </div>
         <button id="btn-ex-confirm" class="react-btn react-pass w-48 ${!done ? 'opacity-50' : ''}" ${!done ? 'disabled' : ''}>
-          Confirm Exchange
+          Confirm
         </button>
       `;
 
@@ -321,18 +318,18 @@ export async function runExchangeFlow(actor) {
   const matchId = state.matchId;
   setActionBanner({
     icon: '✨',
-    phase: 'RESOLVING',
+    phase: 'EXCHANGE',
     main: `${actor.name} → Exchange`,
-    sub: 'Drawing 2 cards from center deck...',
+    sub: 'Drawing 2 cards...',
     tone: 'exchange'
   });
 
   const drawn = [state.deck.pop(), state.deck.pop()].filter(Boolean);
   animateFlyingCard('center', actor.id);
-  await delay(280, matchId);
+  await delay(420, matchId);
   animateFlyingCard('center', actor.id);
   renderAllSeats();
-  await delay(850, matchId);
+  await delay(1150, matchId);
 
   const aliveIndices = actor.cards
     .map((c, idx) => (c.alive ? idx : -1))
@@ -354,12 +351,12 @@ export async function runExchangeFlow(actor) {
   } else {
     setActionBanner({
       icon: '✨',
-      phase: 'RESOLVING',
+      phase: 'EXCHANGE',
       main: `${actor.name} → Exchange`,
-      sub: 'Selecting cards to keep...',
+      sub: 'Choosing cards...',
       tone: 'exchange'
     });
-    await delay(1200, matchId);
+    await delay(1550, matchId);
     const ranked = aiRankExchangePool(actor, pool);
     keptRoles = ranked.slice(0, keepCount);
     returnedRoles = ranked.slice(keepCount);
@@ -373,11 +370,11 @@ export async function runExchangeFlow(actor) {
   state.deck = shuffleArray(state.deck);
 
   animateFlyingCard(actor.id, 'center');
-  await delay(280, matchId);
+  await delay(420, matchId);
   animateFlyingCard(actor.id, 'center');
-  await delay(500, matchId);
+  await delay(750, matchId);
   triggerDeckShuffleAnim();
   renderAllSeats();
   addLog(`${actor.name} exchanged 2 cards with the center deck.`, 'action');
-  await delay(900, matchId);
+  await delay(1250, matchId);
 }

@@ -54,7 +54,7 @@ export function renderAllSeats(revealAllWinners = false) {
   if (matchLabelEl) {
     matchLabelEl.textContent = state.mode === 'online' && state.roomCode
       ? `Room ${state.roomCode}`
-      : 'Solo match';
+      : 'Solo';
   }
 
   const targetCtx = uiFlow.targetSelectionCtx;
@@ -113,7 +113,7 @@ export function renderAllSeats(revealAllWinners = false) {
           ${getCoinSVG(12)}
           <span class="coin-count" id="coins-${p.id}">${p.coins}</span>
         </div>
-        ${isSelectable ? `<div class="select-label">${isSelected ? 'Selected ✓' : 'Tap to target'}</div>` : ''}
+        ${isSelectable ? `<div class="select-label">${isSelected ? 'Selected ✓' : 'Select'}</div>` : ''}
         ${renderPodBadgeHTML(p.id)}
       `;
 
@@ -210,7 +210,7 @@ export function showEmoteOnPlayer(playerId, emoji) {
   anchor.innerHTML = `<div class="floating-emote">${escapeHTML(emoji)}</div>`;
   wrap.appendChild(anchor);
   sfx.play('pass');
-  setTimeout(() => anchor.remove(), 2150);
+  setTimeout(() => anchor.remove(), 2850);
 }
 
 export function showQuickChatOnPlayer(playerId, msg) {
@@ -224,5 +224,5 @@ export function showQuickChatOnPlayer(playerId, msg) {
       else delete state.podBadges[playerId];
       renderAllSeats();
     }
-  }, 2400);
+  }, 3400);
 }

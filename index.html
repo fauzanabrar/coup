@@ -63,23 +63,27 @@
               <div class="banner-text-slot">
                 <div class="banner-top-row">
                   <span class="banner-phase-pill" id="banner-phase">SETUP</span>
-                  <div class="banner-line-main" id="banner-main">Preparing table...</div>
+                  <div class="banner-line-main" id="banner-main">Preparing...</div>
                 </div>
-                <div class="banner-line-sub" id="banner-sub">15-card deck ready</div>
+                <div class="banner-line-sub" id="banner-sub">15 cards</div>
               </div>
             </div>
 
             <!-- Smooth Curved Turn Indicator Arrow -->
-            <svg id="turn-arrow-svg" viewBox="0 0 360 420" preserveAspectRatio="none">
+            <svg id="turn-arrow-svg" viewBox="0 0 360 420">
               <defs>
-                <linearGradient id="arrowGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                  <stop offset="0%" stop-color="#ffffff" stop-opacity="0.15" />
-                  <stop offset="65%" stop-color="#86efac" stop-opacity="0.95" />
+                <linearGradient id="arrowGrad" gradientUnits="userSpaceOnUse" x1="180" y1="220" x2="180" y2="300">
+                  <stop offset="0%" stop-color="#4ade80" stop-opacity="0.12" />
+                  <stop offset="55%" stop-color="#86efac" stop-opacity="0.88" />
                   <stop offset="100%" stop-color="#ffffff" stop-opacity="1" />
                 </linearGradient>
-                <marker id="arrowHead" viewBox="0 0 14 14" refX="8" refY="7" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M 1 1 L 12 7 L 1 13 z" fill="#ffffff" />
-                </marker>
+                <filter id="arrowGlow" x="-30%" y="-30%" width="160%" height="160%">
+                  <feGaussianBlur stdDeviation="2.5" result="blur" />
+                  <feMerge>
+                    <feMergeNode in="blur" />
+                    <feMergeNode in="SourceGraphic" />
+                  </feMerge>
+                </filter>
               </defs>
               <g id="turn-arrow-layer"></g>
             </svg>
@@ -173,7 +177,7 @@
     <!-- 4. Locked-Grid Dark Footer Action Dock (Never overlaps table) -->
     <footer class="bottom-tray" id="bottom-tray">
       <div class="flex items-center justify-center h-full text-xs font-bold text-slate-400">
-        Shuffling deck...
+        Shuffling...
       </div>
     </footer>
 
@@ -203,10 +207,10 @@
     <div id="target-dimmer">
       <div class="text-center mb-3">
         <div id="target-title" class="font-display text-sm font-bold text-amber-200 drop-shadow">
-          Select a target player
+          Select target
         </div>
         <div id="target-subtitle" class="text-[11px] font-bold text-slate-300 mt-0.5">
-          Tap a highlighted opponent on the table
+          Tap opponent
         </div>
       </div>
       <div class="grid grid-cols-2 gap-3 max-w-[300px] w-full mx-auto">
@@ -246,25 +250,22 @@
           </div>
 
           <div class="flex items-center justify-between bg-slate-900/65 px-3 py-2 rounded-xl border border-slate-700/60">
-            <div>
-              <div class="font-extrabold text-slate-100">Sound Effects</div>
-              <div class="text-[10px] text-slate-400">Card slides, coins &amp; stamps</div>
-            </div>
+            <div class="font-extrabold text-slate-100">Sound Effects</div>
             <button id="toggle-sfx" class="px-3 py-1 rounded-full font-display font-bold text-[11px] bg-emerald-500 text-slate-950">ON</button>
           </div>
 
           <div class="flex items-center justify-between bg-slate-900/65 px-3 py-2 rounded-xl border border-slate-700/60">
             <div>
-              <div class="font-extrabold text-slate-100">Reaction Countdown</div>
-              <div class="text-[10px] text-slate-400">Turn &amp; reaction timer in Solo (Online always timed)</div>
+              <div class="font-extrabold text-slate-100">Turn Timer</div>
+              <div class="text-[10px] text-slate-400">Solo mode</div>
             </div>
             <button id="toggle-timer" class="px-3 py-1 rounded-full font-display font-bold text-[11px] bg-emerald-500 text-slate-950">ON</button>
           </div>
 
           <div class="bg-slate-900/65 px-3 py-2 rounded-xl border border-slate-700/60">
-            <div class="font-extrabold text-slate-100 mb-1.5">Animation Speed</div>
+            <div class="font-extrabold text-slate-100 mb-1.5">Speed</div>
             <div class="grid grid-cols-3 gap-1.5">
-              <button class="speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-amber-400 text-slate-950 border border-amber-200" data-speed="slow">Slow (Default)</button>
+              <button class="speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-amber-400 text-slate-950 border border-amber-200" data-speed="slow">Slow</button>
               <button class="speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-slate-800 text-slate-300 border border-slate-700" data-speed="normal">Normal</button>
               <button class="speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-slate-800 text-slate-300 border border-slate-700" data-speed="fast">Fast</button>
             </div>
@@ -282,7 +283,7 @@
     <div id="rules-overlay" class="overlay-backdrop">
       <div class="modal-panel p-4 max-h-[82dvh] flex flex-col">
         <div class="flex items-center justify-between mb-2.5 shrink-0">
-          <h2 class="font-display text-base font-bold text-amber-300">Roles &amp; Rules Guide</h2>
+          <h2 class="font-display text-base font-bold text-amber-300">Roles &amp; Rules</h2>
           <button id="close-rules" class="w-7 h-7 rounded-full bg-slate-700/80 text-slate-200 font-bold text-xs hover:bg-slate-600">✕</button>
         </div>
         <div id="rules-body" class="overflow-y-auto nice-scroll pr-1 space-y-2 text-[11px] text-slate-200"></div>

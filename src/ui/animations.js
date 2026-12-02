@@ -30,8 +30,8 @@ export function animateFlyingCoins(fromId, toId, count = 1) {
   const start = getElementCenter(startEl);
   const end = getElementCenter(endEl);
 
-  const flightMs = scaledMs(850);
-  const staggerMs = scaledMs(140);
+  const flightMs = scaledMs(950);
+  const staggerMs = scaledMs(180);
   const n = Math.min(Math.max(count, 1), 4);
 
   for (let i = 0; i < n; i++) {
@@ -55,7 +55,7 @@ export function animateFlyingCoins(fromId, toId, count = 1) {
 
       setTimeout(() => {
         el.style.opacity = '0';
-        setTimeout(() => el.remove(), 260);
+        setTimeout(() => el.remove(), 380);
       }, flightMs);
     }, i * staggerMs);
   }
@@ -67,7 +67,7 @@ export function animateFlyingCard(fromId, toId) {
   const endEl = toId === 'center' ? document.getElementById('center-deck') : getSeatAnchorEl(toId);
   const start = getElementCenter(startEl);
   const end = getElementCenter(endEl);
-  const flightMs = scaledMs(750);
+  const flightMs = scaledMs(900);
 
   sfx.play('deal');
   const el = document.createElement('div');
@@ -92,7 +92,7 @@ export function animateFlyingCard(fromId, toId) {
 
   setTimeout(() => {
     el.style.opacity = '0';
-    setTimeout(() => el.remove(), 260);
+    setTimeout(() => el.remove(), 380);
   }, flightMs);
 }
 
@@ -122,9 +122,9 @@ export function animateActionCallout({ actorId, icon = '🃏', title = '', detai
     el.style.opacity = '0';
   });
 
-  const popMs = scaledMs(220);
-  const holdMs = scaledMs(780);
-  const shrinkMs = scaledMs(420);
+  const popMs = scaledMs(280);
+  const holdMs = scaledMs(1150);
+  const shrinkMs = scaledMs(520);
 
   const el = document.createElement('div');
   el.className = `center-action-callout tone-${tone}`;
@@ -192,18 +192,193 @@ export function triggerArenaShake() {
   shell.classList.add('shake-arena');
 }
 
-export function showTurnArrow(toPlayerId) {
+let turnArrowToken = 0;
+let turnArrowRafId = null;
+
+export function clearTurnArrow() {
+  turnArrowToken += 1;
+  if (turnArrowRafId) {
+    cancelAnimationFrame(turnArrowRafId);
+    turnArrowRafId = null;
+  }
+  if (typeof document === 'undefined') return;
   const layer = document.getElementById('turn-arrow-layer');
-  const slot = getVisualSlot(toPlayerId);
-  const paths = {
-    1: 'M 210 295 Q 185 352 155 402',
-    2: 'M 155 255 Q 112 252 84 240',
-    3: 'M 145 170 Q 110 135 84 102',
-    4: 'M 215 170 Q 250 135 276 102',
-    5: 'M 205 255 Q 248 252 276 240'
+  if (layer) layer.innerHTML = '';
+}
+
+export function showTurnArrow(toPlayerId) {
+  if (typeof document === 'undefined') return;
+  const svg = document.getElementById('turn-arrow-svg');
+  const layer = document.getElementById('turn-arrow-layer');
+  if (!svg || !layer) return;
+
+  turnArrowToken += 1;
+  const myToken = turnArrowToken;
+  if (turnArrowRafId) {
+    cancelAnimationFrame(turnArrowRafId);
+    turnArrowRafId = null;
+  }
+
+  const svgRect = svg.getBoundingClientRect();
+  const w = svgRect.width || 360;
+  const h = svgRect.height || 420;
+  svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+
+  const pointInSvg = el => {
+    if (!el) return null;
+    const r = el.getBoundingClientRect();
+    if (!r.width && !r.height) return null;
+    return {
+      x: r.left - svgRect.left + r.width / 2,
+      y: r.top - svgRect.top + r.height / 2
+    };
   };
-  const d = paths[slot] || paths[1];
-  layer.innerHTML = `<path class="turn-arrow-path" d="${d}" marker-end="url(#arrowHead)" />`;
+
+  const slot = getVisualSlot(toPlayerId);
+  const hubPt =
+    pointInSvg(document.getElementById('center-deck')) ||
+    pointInSvg(document.getElementById('center-hub')) ||
+    { x: w * 0.5, y: h * 0.52 };
+
+  const fallbackTargets = {
+    1: { x: w * 0.16, y: h + 28 },
+    2: { x: w * 0.14, y: h * 0.62 },
+    3: { x: w * 0.14, y: h * 0.24 },
+    4: { x: w * 0.86, y: h * 0.24 },
+    5: { x: w * 0.86, y: h * 0.62 }
+  };
+
+  const avatarEl = document.getElementById(`avatar-wrap-${toPlayerId}`) || getSeatAnchorEl(toPlayerId);
+  const rawTarget = pointInSvg(avatarEl) || fallbackTargets[slot] || fallbackTargets[1];
+
+  const dx = rawTarget.x - hubPt.x;
+  const dy = rawTarget.y - hubPt.y;
+  const dist = Math.hypot(dx, dy) || 1;
+  const ux = dx / dist;
+  const uy = dy / dist;
+
+  // Start cleanly outside the center deck cards
+  const startPad = Math.min(34, dist * 0.22);
+  const sx = hubPt.x + ux * startPad;
+  const sy = hubPt.y + uy * startPad;
+
+  // Stop just outside the target avatar frame (clamped inside felt edge for bottom Seat 1)
+  const avatarPad = Math.min(38, dist * 0.28);
+  let ex = rawTarget.x - ux * avatarPad;
+  let ey = rawTarget.y - uy * avatarPad;
+
+  if (ey > h - 14 && dy > 1) {
+    const clampedT = (h - 14 - hubPt.y) / dy;
+    ex = hubPt.x + dx * clampedT;
+    ey = h - 14;
+  }
+  ex = Math.max(14, Math.min(w - 14, ex));
+  ey = Math.max(14, Math.min(h - 14, ey));
+
+  const segDx = ex - sx;
+  const segDy = ey - sy;
+  const segLen = Math.hypot(segDx, segDy) || 1;
+  const nx = -segDy / segLen;
+  const ny = segDx / segLen;
+  const curveSign = ux >= 0 ? 1 : -1;
+  const arc = Math.min(30, segLen * 0.24) * curveSign;
+  const cpx = Math.max(14, Math.min(w - 14, (sx + ex) / 2 + nx * arc));
+  const cpy = Math.max(14, Math.min(h - 14, (sy + ey) / 2 + ny * arc));
+  const d = `M ${sx.toFixed(1)} ${sy.toFixed(1)} Q ${cpx.toFixed(1)} ${cpy.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`;
+
+  const grad = document.getElementById('arrowGrad');
+  if (grad) {
+    grad.setAttribute('gradientUnits', 'userSpaceOnUse');
+    grad.setAttribute('x1', sx.toFixed(1));
+    grad.setAttribute('y1', sy.toFixed(1));
+    grad.setAttribute('x2', ex.toFixed(1));
+    grad.setAttribute('y2', ey.toFixed(1));
+  }
+
+  layer.innerHTML = `
+    <g id="turn-arrow-group" style="opacity:0;">
+      <circle class="turn-origin-dot" cx="${sx.toFixed(1)}" cy="${sy.toFixed(1)}" r="3.5" />
+      <path id="turn-arrow-glow" class="turn-arrow-glow" d="${d}" />
+      <path id="turn-arrow-main" class="turn-arrow-path" d="${d}" />
+      <g id="turn-arrow-tip" transform="translate(${sx.toFixed(1)}, ${sy.toFixed(1)})">
+        <circle class="turn-tip-orb" cx="0" cy="0" r="6" />
+        <path class="turn-tip-head" d="M -9 -5.5 L 4 0 L -9 5.5 Q -6 0 -9 -5.5 Z" />
+      </g>
+    </g>
+  `;
+
+  const group = document.getElementById('turn-arrow-group');
+  const glowPath = document.getElementById('turn-arrow-glow');
+  const mainPath = document.getElementById('turn-arrow-main');
+  const tipGroup = document.getElementById('turn-arrow-tip');
+  const totalLen = typeof mainPath?.getTotalLength === 'function' ? mainPath.getTotalLength() : segLen;
+
+  if (glowPath && mainPath) {
+    glowPath.style.strokeDasharray = `${totalLen}`;
+    glowPath.style.strokeDashoffset = `${totalLen}`;
+    mainPath.style.strokeDasharray = `${totalLen}`;
+    mainPath.style.strokeDashoffset = `${totalLen}`;
+  }
+
+  if (typeof requestAnimationFrame !== 'function') {
+    if (group) {
+      group.style.opacity = '';
+      group.classList.add('turn-arrow-settled');
+    }
+    return;
+  }
+
+  const drawMs = scaledMs(900);
+  const settleMs = 220;
+  const startTime = performance.now();
+
+  const step = now => {
+    if (turnArrowToken !== myToken || !document.body.contains(group)) {
+      turnArrowRafId = null;
+      return;
+    }
+
+    const elapsed = now - startTime;
+    const rawT = Math.min(1, elapsed / Math.max(1, drawMs));
+    const ease = rawT < 0.5
+      ? 4 * rawT * rawT * rawT
+      : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+    const drawnLen = Math.max(2, totalLen * ease);
+    if (glowPath && mainPath) {
+      glowPath.style.strokeDashoffset = `${totalLen - drawnLen}`;
+      mainPath.style.strokeDashoffset = `${totalLen - drawnLen}`;
+    }
+
+    group.style.opacity = `${Math.min(1, rawT / 0.14).toFixed(3)}`;
+
+    if (tipGroup && typeof mainPath?.getPointAtLength === 'function') {
+      const pt = mainPath.getPointAtLength(drawnLen);
+      const ahead = drawnLen < 4 ? mainPath.getPointAtLength(Math.min(totalLen, 5)) : pt;
+      const back = drawnLen < 4 ? pt : mainPath.getPointAtLength(Math.max(0, drawnLen - 4));
+      const angle = Math.atan2(ahead.y - back.y, ahead.x - back.x) * (180 / Math.PI);
+
+      const postT = Math.max(0, Math.min(1, (elapsed - drawMs) / settleMs));
+      const tipScale = rawT < 1
+        ? 0.65 + 0.5 * ease
+        : 1.15 - 0.15 * (1 - Math.pow(1 - postT, 2));
+
+      tipGroup.setAttribute(
+        'transform',
+        `translate(${pt.x.toFixed(2)}, ${pt.y.toFixed(2)}) rotate(${angle.toFixed(2)}) scale(${tipScale.toFixed(3)})`
+      );
+    }
+
+    if (elapsed < drawMs + settleMs) {
+      turnArrowRafId = requestAnimationFrame(step);
+    } else {
+      turnArrowRafId = null;
+      group.style.opacity = '';
+      group.classList.add('turn-arrow-settled');
+    }
+  };
+
+  turnArrowRafId = requestAnimationFrame(step);
 }
 
 export function stopTimer() {

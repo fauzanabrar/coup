@@ -17,9 +17,9 @@
   --gold-dark: #9c620b;
 
   /* Dynamic animation durations (updated by Speed setting; Slow is default) */
-  --card-flight-ms: 750ms;
-  --coin-flight-ms: 850ms;
-  --arrow-ms: 700ms;
+  --card-flight-ms: 1350ms;
+  --coin-flight-ms: 1425ms;
+  --arrow-ms: 1350ms;
 }
 
 * {

@@ -34,7 +34,7 @@
 
 .overlay-backdrop.active {
   display: flex;
-  animation: fadeIn 0.24s ease;
+  animation: fadeIn 0.35s ease;
 }
 
 #main-menu-overlay {
@@ -54,7 +54,7 @@
   border-radius: 18px;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.75);
   overflow: hidden;
-  animation: modalPop 0.25s ease;
+  animation: modalPop 0.35s ease;
 }
 
 @keyframes modalPop {
@@ -75,14 +75,14 @@
   position: absolute;
   pointer-events: none;
   will-change: transform, opacity;
-  transition: transform var(--card-flight-ms) cubic-bezier(0.22, 0.88, 0.32, 1), opacity 0.24s ease;
+  transition: transform var(--card-flight-ms) cubic-bezier(0.22, 0.88, 0.32, 1), opacity 0.36s ease;
 }
 
 .flying-coin {
   position: absolute;
   pointer-events: none;
   will-change: transform, opacity;
-  transition: transform var(--coin-flight-ms) ease-in-out, opacity 0.24s ease;
+  transition: transform var(--coin-flight-ms) ease-in-out, opacity 0.36s ease;
 }
 
 /* Center-to-Player Action Callout (enlarges in center, then shrinks to acting player) */
@@ -148,7 +148,7 @@
 
 /* Subtle Arena Shake on TERMINATED slam */
 .shake-arena {
-  animation: arenaShake 0.4s ease;
+  animation: arenaShake 0.55s ease;
 }
 
 @keyframes arenaShake {
