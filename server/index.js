@@ -7,10 +7,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIENT_MSG, SERVER_MSG } from '../src/network/protocol.js';
 import {
+  registerClient,
+  sendRoomList,
+  getPublicRoomList,
   createRoom,
   quickPlay,
   joinRoom,
   reconnectToRoom,
+  changeSeatInRoom,
+  updatePlayerProfile,
   setRoomOptions,
   addBotToRoom,
   removeBotFromRoom,
@@ -95,6 +100,13 @@ export function createCoupServer(port = PORT, options = {}) {
         return Response.json({ ok: true, runtime: 'bun', ...getRoomStats() });
       }
 
+      if (url.pathname === '/rooms') {
+        return Response.json(
+          { ok: true, rooms: getPublicRoomList() },
+          { headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
       if (url.pathname === '/ws') {
         const upgraded = server.upgrade(req, {
           data: { roomCode: null, seatId: null, playerToken: null }
@@ -113,6 +125,7 @@ export function createCoupServer(port = PORT, options = {}) {
       idleTimeout: 120,
       open(ws) {
         ws.data = { roomCode: null, seatId: null, playerToken: null };
+        registerClient(ws);
       },
       message(ws, raw) {
         let msg;
@@ -132,21 +145,33 @@ export function createCoupServer(port = PORT, options = {}) {
             case CLIENT_MSG.PING:
               sendJson(ws, SERVER_MSG.PONG);
               break;
+            case CLIENT_MSG.LIST_ROOMS:
+              sendRoomList(ws);
+              break;
             case CLIENT_MSG.CREATE_ROOM:
-              createRoom(ws, msg.playerName, { delayScale: options.matchDelayScale });
+              createRoom(ws, msg.playerName, {
+                delayScale: options.matchDelayScale,
+                isPrivate: Boolean(msg.isPrivate),
+                avatarId: msg.avatarId
+              });
               break;
             case CLIENT_MSG.QUICK_PLAY:
               quickPlay(ws, msg.playerName, {
-                waitMs: options.quickPlayWaitMs,
-                revealMs: options.quickPlayRevealMs,
-                delayScale: options.matchDelayScale
+                delayScale: options.matchDelayScale,
+                avatarId: msg.avatarId
               });
               break;
             case CLIENT_MSG.JOIN_ROOM:
-              joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken);
+              joinRoom(ws, msg.roomCode, msg.playerName, msg.playerToken, msg.avatarId);
               break;
             case CLIENT_MSG.RECONNECT:
               reconnectToRoom(ws, msg.roomCode, msg.playerToken);
+              break;
+            case CLIENT_MSG.CHANGE_SEAT:
+              changeSeatInRoom(ws, msg.seatId);
+              break;
+            case CLIENT_MSG.UPDATE_PROFILE:
+              updatePlayerProfile(ws, msg);
               break;
             case CLIENT_MSG.SET_ROOM_OPTIONS:
               setRoomOptions(ws, msg);

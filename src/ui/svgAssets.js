@@ -2,13 +2,17 @@
  * Custom inline SVG artwork for character portraits, player avatars, coins, and crosshairs.
  */
 
-export function getRolePortraitSVG(roleId) {
+let svgUidCounter = 0;
+
+export function getRolePortraitSVG(roleId, { viewBox = '0 0 120 140', preserveAspectRatio = 'xMidYMid meet' } = {}) {
+  const uid = ++svgUidCounter;
   switch (roleId) {
-    case 'BARON':
+    case 'BARON': {
+      const gid = `g-baron-${uid}`;
       return `
-        <svg viewBox="0 0 120 140" class="w-full h-full block">
-          <defs><linearGradient id="g-baron" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#60a5fa"/><stop offset="100%" stop-color="#1e3a8a"/></linearGradient></defs>
-          <rect width="120" height="140" fill="url(#g-baron)"/>
+        <svg viewBox="${viewBox}" preserveAspectRatio="${preserveAspectRatio}" class="w-full h-full block">
+          <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#60a5fa"/><stop offset="100%" stop-color="#1e3a8a"/></linearGradient></defs>
+          <rect width="120" height="140" fill="url(#${gid})"/>
           <circle cx="60" cy="64" r="46" fill="#93c5fd" opacity="0.22"/>
           <path d="M16 140 C18 100 35 90 60 90 C85 90 102 100 104 140 Z" fill="#172554" stroke="#0f172a" stroke-width="2.5"/>
           <path d="M40 94 L60 126 L80 94 Z" fill="#f8fafc"/>
@@ -27,11 +31,13 @@ export function getRolePortraitSVG(roleId) {
           <circle cx="20" cy="30" r="6" fill="#fde047" stroke="#a16207" stroke-width="1.5"/>
           <circle cx="101" cy="34" r="5" fill="#fde047" stroke="#a16207" stroke-width="1.5"/>
         </svg>`;
-    case 'SHADOW':
+    }
+    case 'SHADOW': {
+      const gid = `g-shadow-${uid}`;
       return `
-        <svg viewBox="0 0 120 140" class="w-full h-full block">
-          <defs><linearGradient id="g-shadow" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34d399"/><stop offset="100%" stop-color="#064e3b"/></linearGradient></defs>
-          <rect width="120" height="140" fill="url(#g-shadow)"/>
+        <svg viewBox="${viewBox}" preserveAspectRatio="${preserveAspectRatio}" class="w-full h-full block">
+          <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#34d399"/><stop offset="100%" stop-color="#064e3b"/></linearGradient></defs>
+          <rect width="120" height="140" fill="url(#${gid})"/>
           <circle cx="60" cy="62" r="46" fill="#6ee7b7" opacity="0.18"/>
           <path d="M22 24 L42 54 L36 58 L16 28 Z" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
           <path d="M98 24 L78 54 L84 58 L104 28 Z" fill="#e2e8f0" stroke="#1e293b" stroke-width="2"/>
@@ -43,11 +49,13 @@ export function getRolePortraitSVG(roleId) {
           <path d="M35 67 Q60 76 85 67 L88 94 Q60 104 32 94 Z" fill="#ea580c" stroke="#7c2d12" stroke-width="2.2"/>
           <polygon points="60,26 66,35 60,44 54,35" fill="#fbbf24" stroke="#78350f" stroke-width="1.6"/>
         </svg>`;
-    case 'MAGICIAN':
+    }
+    case 'MAGICIAN': {
+      const gid = `g-magician-${uid}`;
       return `
-        <svg viewBox="0 0 120 140" class="w-full h-full block">
-          <defs><linearGradient id="g-magician" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c084fc"/><stop offset="100%" stop-color="#4c1d95"/></linearGradient></defs>
-          <rect width="120" height="140" fill="url(#g-magician)"/>
+        <svg viewBox="${viewBox}" preserveAspectRatio="${preserveAspectRatio}" class="w-full h-full block">
+          <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#c084fc"/><stop offset="100%" stop-color="#4c1d95"/></linearGradient></defs>
+          <rect width="120" height="140" fill="url(#${gid})"/>
           <circle cx="60" cy="60" r="44" fill="#f5d0fe" opacity="0.22"/>
           <line x1="22" y1="26" x2="32" y2="136" stroke="#78350f" stroke-width="5.5" stroke-linecap="round"/>
           <circle cx="22" cy="24" r="10" fill="#fde047" stroke="#a21caf" stroke-width="2.5"/>
@@ -63,11 +71,13 @@ export function getRolePortraitSVG(roleId) {
           <polygon points="62,42 66,48 62,54 58,48" fill="#ec4899"/>
           <path d="M98 22 L100 28 L106 30 L100 32 L98 38 L96 32 L90 30 L96 28 Z" fill="#fef08a"/>
         </svg>`;
-    case 'BANDITS':
+    }
+    case 'BANDITS': {
+      const gid = `g-bandits-${uid}`;
       return `
-        <svg viewBox="0 0 120 140" class="w-full h-full block">
-          <defs><linearGradient id="g-bandits" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f87171"/><stop offset="100%" stop-color="#7f1d1d"/></linearGradient></defs>
-          <rect width="120" height="140" fill="url(#g-bandits)"/>
+        <svg viewBox="${viewBox}" preserveAspectRatio="${preserveAspectRatio}" class="w-full h-full block">
+          <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f87171"/><stop offset="100%" stop-color="#7f1d1d"/></linearGradient></defs>
+          <rect width="120" height="140" fill="url(#${gid})"/>
           <circle cx="60" cy="66" r="45" fill="#fca5a5" opacity="0.22"/>
           <path d="M16 140 C18 98 36 88 60 88 C84 88 102 98 104 140 Z" fill="#451a03" stroke="#1c1917" stroke-width="2.5"/>
           <path d="M32 82 Q60 98 88 82 L84 114 Q60 124 36 114 Z" fill="#dc2626" stroke="#7f1d1d" stroke-width="2.2"/>
@@ -81,12 +91,14 @@ export function getRolePortraitSVG(roleId) {
           <path d="M38 45 C40 24 80 24 82 45 Z" fill="#b91c1c" stroke="#450a0a" stroke-width="2.2"/>
           <rect x="40" y="38" width="40" height="6" rx="2" fill="#facc15"/>
         </svg>`;
+    }
     case 'COUNTESS':
-    default:
+    default: {
+      const gid = `g-countess-${uid}`;
       return `
-        <svg viewBox="0 0 120 140" class="w-full h-full block">
-          <defs><linearGradient id="g-countess" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f472b6"/><stop offset="100%" stop-color="#831843"/></linearGradient></defs>
-          <rect width="120" height="140" fill="url(#g-countess)"/>
+        <svg viewBox="${viewBox}" preserveAspectRatio="${preserveAspectRatio}" class="w-full h-full block">
+          <defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#f472b6"/><stop offset="100%" stop-color="#831843"/></linearGradient></defs>
+          <rect width="120" height="140" fill="url(#${gid})"/>
           <circle cx="60" cy="62" r="45" fill="#fbcfe8" opacity="0.22"/>
           <path d="M28 96 C24 44 36 26 60 26 C84 26 96 44 92 96 Z" fill="#4c1d24" stroke="#2a0a10" stroke-width="2.2"/>
           <path d="M18 140 C22 100 38 90 60 90 C82 90 98 100 102 140 Z" fill="#be123c" stroke="#4c0519" stroke-width="2.5"/>
@@ -102,6 +114,7 @@ export function getRolePortraitSVG(roleId) {
           <path d="M38 42 L42 20 L52 32 L60 14 L68 32 L78 20 L82 42 Z" fill="#facc15" stroke="#92400e" stroke-width="2.2" stroke-linejoin="round"/>
           <circle cx="60" cy="31" r="4" fill="#e11d48" stroke="#fff" stroke-width="1"/>
         </svg>`;
+    }
   }
 }
 
@@ -110,9 +123,13 @@ export function getRoleIconMini(roleId) {
   return `<span class="inline-flex items-center justify-center text-[9px] leading-none">${emojis[roleId] || '🃏'}</span>`;
 }
 
-export function getPlayerAvatarSVG(seatNum) {
-  switch (seatNum) {
-    case 1:
+export function getPlayerAvatarSVG(avatarOrSeatId) {
+  const key = String(avatarOrSeatId ?? '1');
+  if (['BARON', 'SHADOW', 'MAGICIAN', 'BANDITS', 'COUNTESS'].includes(key)) {
+    return getRolePortraitSVG(key, { viewBox: '0 4 120 120', preserveAspectRatio: 'xMidYMin slice' });
+  }
+  switch (key) {
+    case '1':
       return `
         <svg viewBox="0 0 80 80" class="w-full h-full">
           <rect width="80" height="80" fill="#dbeafe"/>
@@ -124,7 +141,7 @@ export function getPlayerAvatarSVG(seatNum) {
           <circle cx="47" cy="38" r="2.6" fill="#1e293b"/>
           <path d="M33 46 Q40 53 48 45" fill="none" stroke="#9a3412" stroke-width="2.4" stroke-linecap="round"/>
         </svg>`;
-    case 2:
+    case '2':
       return `
         <svg viewBox="0 0 80 80" class="w-full h-full">
           <rect width="80" height="80" fill="#dcfce7"/>
@@ -136,7 +153,7 @@ export function getPlayerAvatarSVG(seatNum) {
           <circle cx="47" cy="40" r="2.5" fill="#0f172a"/>
           <path d="M35 48 Q40 51 46 47" fill="none" stroke="#7c2d12" stroke-width="2.2" stroke-linecap="round"/>
         </svg>`;
-    case 3:
+    case '3':
       return `
         <svg viewBox="0 0 80 80" class="w-full h-full">
           <rect width="80" height="80" fill="#fce7f3"/>
@@ -149,7 +166,7 @@ export function getPlayerAvatarSVG(seatNum) {
           <circle cx="47" cy="39" r="2.6" fill="#311021"/>
           <path d="M34 47 Q40 52 46 47" fill="none" stroke="#be123c" stroke-width="2.2" stroke-linecap="round"/>
         </svg>`;
-    case 4:
+    case '4':
       return `
         <svg viewBox="0 0 80 80" class="w-full h-full">
           <rect width="80" height="80" fill="#fef3c7"/>
@@ -163,7 +180,7 @@ export function getPlayerAvatarSVG(seatNum) {
           <circle cx="48" cy="38.5" r="2" fill="#0f172a"/>
           <path d="M35 49 Q41 52 46 48" fill="none" stroke="#7c2d12" stroke-width="2" stroke-linecap="round"/>
         </svg>`;
-    case 5:
+    case '5':
     default:
       return `
         <svg viewBox="0 0 80 80" class="w-full h-full">

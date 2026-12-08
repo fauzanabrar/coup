@@ -1,16 +1,17 @@
-# Coup — Tabletop Card Game (2–5 Players • Quick Play + Bun Multiplayer)
+# Coup — Tabletop Card Game (2–5 Players • Open Rooms + Quick Play + Bun Multiplayer)
 
-A 2–5 player browser card game inspired by **Coup**, featuring **Quick Play** (10-second matchmaking that fills empty seats with AI bots), **Private Invite Rooms** (2–5 players with Host AI bot toggles), and **Bun** native WebSocket authoritative multiplayer (`Bun.serve`).
+A 2–5 player browser card game inspired by **Coup**, featuring an **Open Room List** on the landing page, **Quick Play** (joins a random open room or creates a new room with you as Host), **Multiplayer Rooms** (2–5 players with Host AI bot toggles), and **Bun** native WebSocket authoritative multiplayer (`Bun.serve`).
 
 ---
 
 ## Features
 
-- **Main Menu (`Quick Play`, `Create & Enter Room`, `Join Room`)** with instant `?room=CODE` invite link support and automatic session reconnect.
-- **Quick Play Matchmaking**: Waits 10 seconds for other players to join; if none arrive, spawns 1–4 random AI bots and starts automatically.
+- **Main Menu (`Quick Play`, `Create Room`, `Open Rooms`, `Join with Code` popup)** with live room updates, `?room=CODE` invite link support, and automatic session reconnect.
+- **Quick Play**: Joins a random public open room from the unstarted room list; if none are available, creates a new room with you as the Host.
+- **Room Lobby Controls**: Hosts can toggle rooms between **Public** (listed in Open Rooms) and **Private** (joinable via code only), add/remove AI bots on empty seats, and any player can move to empty seats before the match starts.
 - **Authoritative Bun Server**: Anti-cheat card sanitization per viewer, reconnect tokens, Turn/Reaction/Challenge/Block state machine, and graceful `SIGINT`/`SIGTERM` shutdown.
 - **Shared Rules & Presentation**: Single source of truth for rules (`src/game/rules.js`), action banners/logs (`src/game/actionDescriptors.js`), and spotlight views (`src/ui/spotlightViews.js`).
-- **Saved User Preferences**: Display name, Sound FX, reaction timer, and Animation Speed (`Normal` default / `Fast`) persisted in `localStorage` (`coup_user_settings_v1`).
+- **Saved User Preferences**: Display name, selectable character profile photo, Sound FX, reaction timer, and Animation Speed (`Normal` default / `Fast`) persisted in `localStorage` (`coup_user_settings_v1`).
 
 ---
 
@@ -25,8 +26,9 @@ A 2–5 player browser card game inspired by **Coup**, featuring **Quick Play** 
    bun run dev
    ```
    Open <http://localhost:3000> in your browser.
-   - Click **Quick Play** to enter a 10-second queue (open a second tab to match together, or wait for bots).
-   - Click **Create & Enter Room** to open a private table, add/remove AI bots directly on empty seats, and share your room code or `?room=CODE` invite link.
+   - Browse **Open Rooms** on the first page and tap **Join** on any unstarted room.
+   - Click **Quick Play** to join a random room from the list, or automatically create a new room as Host when none are open.
+   - Click **Create Room** to open a new table as Host, toggle Public/Private visibility, add/remove AI bots directly on empty seats, move between empty seats, and share your room code or `?room=CODE` invite link.
 
 2. **Run automated tests:**
    ```bash
@@ -64,7 +66,7 @@ coup/
 ├── Dockerfile                  # Coolify production container (oven/bun:1-alpine)
 ├── server/                     # Bun authoritative multiplayer backend
 │   ├── index.js                # Bun.serve HTTP static server, /health, /ws & shutdown
-│   ├── roomManager.js          # Room CRUD, Quick Play matchmaking, reconnects & bots
+│   ├── roomManager.js          # Room CRUD, open room list, Quick Play, reconnects & bots
 │   └── multiplayerEngine.js    # Authoritative match loop & per-viewer card sanitization
 ├── styles/                     # Modular CSS split by UI area
 │   ├── theme.css               # Colors, fonts, CSS animation vars, app shell
@@ -99,8 +101,8 @@ coup/
 │       ├── banner.js           # Top-center stationary action banner
 │       ├── animations.js       # Flying card/coin FX, turn arrow & countdown ring
 │       ├── cardInspector.js    # Enlarged card modal with role switcher
-│       ├── mainMenu.js         # Main Menu (Quick Play, Create Room, Join Room, Reconnect)
-│       ├── lobbyModal.js       # On-board room/Quick Play lobby & in-match Room Info sheet
+│       ├── mainMenu.js         # Main Menu (Open Rooms, Quick Play, Create Room, Join with Code popup)
+│       ├── lobbyModal.js       # On-board room lobby & in-match Room Info sheet
 │       ├── seatRenderer.js     # Renders rotated player pods, badges, emotes & chat
 │       ├── actionDock.js       # Action buttons, target picker & Pass/Challenge/Block bar
 │       └── modals.js           # Settings, Rules Guide, Match Log & Summary modals
@@ -122,7 +124,7 @@ coup/
 | Edit Challenge, Terminate, or Exchange card-picker UI | `src/ui/spotlightViews.js` |
 | Change animation timing defaults or `localStorage` keys | `src/config/settings.js` |
 | Edit WebSocket message types or room limits | `src/network/protocol.js` |
-| Change Quick Play timing, room join, or bot-fill logic | `server/roomManager.js` |
+| Change Quick Play, room list, join, or bot-fill logic | `server/roomManager.js` |
 | Change authoritative online match resolution | `server/multiplayerEngine.js` |
 | Tune AI bluffing or challenge heuristics | `src/ai/aiEngine.js` |
 | Edit Main Menu or on-board lobby controls | `src/ui/mainMenu.js`, `src/ui/lobbyModal.js` |

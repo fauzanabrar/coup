@@ -1,7 +1,7 @@
 /**
  * Multiplayer Room Lobby Controller:
- * - When inside a room pre-match, renders the room lobby directly on the game board (Quick Play
- *   countdown or invite-room seat configurator where the Host can add/remove AI bots).
+ * - When inside a room pre-match, renders the room lobby directly on the game board (invite card +
+ *   seat configurator where the Host can add/remove AI bots, kick guests, and start the match).
  * - Keeps #lobby-overlay modal strictly as a compact in-match Room Info & Leave sheet;
  *   if no room is joined yet, delegates back to the unified Main Menu.
  */
@@ -13,45 +13,6 @@ import { mpClient } from '../network/multiplayerClient.js';
 import { setActionBanner } from './banner.js';
 import { getPlayerAvatarSVG, getCardBackDiamondSVG } from './svgAssets.js';
 import { renderRoleCardBackHTML } from './cardTemplates.js';
-
-let quickPlayIntervalId = null;
-
-function stopQuickPlayTick() {
-  if (quickPlayIntervalId) {
-    clearInterval(quickPlayIntervalId);
-    quickPlayIntervalId = null;
-  }
-}
-
-function getQuickPlayTimeLeft() {
-  const totalMs = mpClient.quickPlayTotalMs || 10000;
-  const msLeft = Math.max(0, (mpClient.quickPlayTargetAt || 0) - Date.now());
-  const secLeft = Math.ceil(msLeft / 1000);
-  const pct = Math.max(0, Math.min(100, (msLeft / totalMs) * 100));
-  return { msLeft, secLeft, pct };
-}
-
-function updateQuickPlayCountdownDOM(lobby) {
-  const { secLeft, pct } = getQuickPlayTimeLeft();
-  const secEl = document.getElementById('quickplay-countdown-sec');
-  if (secEl) secEl.textContent = `${secLeft}s`;
-  const fillEl = document.getElementById('quickplay-bar-fill');
-  if (fillEl) fillEl.style.width = `${pct}%`;
-
-  const humanCount = lobby?.players?.length || 1;
-  const subText = humanCount >= 2
-    ? `Starting in ${secLeft}s`
-    : `Bots join in ${secLeft}s if empty`;
-  const bannerSubEl = document.getElementById('banner-sub');
-  if (bannerSubEl) bannerSubEl.textContent = subText;
-
-  const trayHintEl = document.getElementById('quickplay-tray-hint');
-  if (trayHintEl) {
-    trayHintEl.textContent = humanCount >= 2
-      ? `Starting in ${secLeft}s...`
-      : `Waiting (${secLeft}s)...`;
-  }
-}
 
 export function openLobbyModal(roomCodePrefill = '') {
   if (mpClient.roomCode && mpClient.lobby && !mpClient.lobby.inMatch) {
@@ -88,7 +49,6 @@ async function copyTextWithFeedback(btnEl, textToCopy, fallbackText) {
 }
 
 export function hideBoardLobbyCenter() {
-  stopQuickPlayTick();
   const centerHub = document.getElementById('center-hub');
   if (centerHub) centerHub.style.display = '';
   const centerCard = document.getElementById('lobby-center-card');
@@ -104,12 +64,11 @@ export function hideBoardLobbyCenter() {
 export function renderBoardLobby() {
   const lobby = mpClient.lobby;
   if (!lobby || !mpClient.roomCode || lobby.inMatch || !mpClient.showingBoardLobby) {
-    stopQuickPlayTick();
     return;
   }
 
-  const isQuickPlay = Boolean(lobby.quickPlayActive);
-  const isHost = !isQuickPlay && lobby.hostSeatId === mpClient.mySeatId;
+  const isHost = lobby.hostSeatId === mpClient.mySeatId;
+  const isPrivate = Boolean(lobby.isPrivate);
   const maxPlayers = lobby.maxPlayers || 5;
   const minPlayers = lobby.minPlayers || 2;
   const bots = lobby.bots || [];
@@ -118,7 +77,7 @@ export function renderBoardLobby() {
   const canAddBot = isHost && totalPlayers < maxPlayers;
 
   const modeLabelEl = document.getElementById('match-mode-label');
-  if (modeLabelEl) modeLabelEl.textContent = isQuickPlay ? 'Quick Play' : `Room ${lobby.roomCode}`;
+  if (modeLabelEl) modeLabelEl.textContent = `${isPrivate ? '🔒 ' : ''}Room ${lobby.roomCode}`;
   const turnPillEl = document.getElementById('turn-pill-text');
   if (turnPillEl) turnPillEl.textContent = `• ${totalPlayers}/${maxPlayers}P`;
 
@@ -126,98 +85,71 @@ export function renderBoardLobby() {
   const centerHub = document.getElementById('center-hub');
   if (centerHub) centerHub.style.display = 'none';
   const centerCard = document.getElementById('lobby-center-card');
-  const { secLeft, pct } = getQuickPlayTimeLeft();
 
   if (centerCard) {
     centerCard.classList.remove('hidden');
-    if (isQuickPlay) {
-      if (bots.length > 0) {
-        centerCard.innerHTML = `
-          <div class="lobby-center-label text-emerald-300">Bots Joined</div>
-          <div class="quickplay-countdown-num text-emerald-300">${bots.length} Bot${bots.length > 1 ? 's' : ''}</div>
-          <div class="quickplay-bar-track"><div class="quickplay-bar-fill quickplay-bar-done" style="width:100%"></div></div>
-          <div class="quickplay-status-text text-emerald-200">Starting ${totalPlayers}P...</div>
-        `;
-      } else {
-        const statusMsg = lobby.players.length >= 2
-          ? `${lobby.players.length}/${maxPlayers} matched`
-          : 'Waiting...';
-        centerCard.innerHTML = `
-          <div class="lobby-center-label text-sky-300">Quick Play</div>
-          <div class="quickplay-countdown-num" id="quickplay-countdown-sec">${secLeft}s</div>
-          <div class="quickplay-bar-track"><div id="quickplay-bar-fill" class="quickplay-bar-fill" style="width:${pct}%"></div></div>
-          <div class="quickplay-status-text" id="quickplay-status-text">${escapeHTML(statusMsg)}</div>
-        `;
-      }
-    } else {
-      centerCard.innerHTML = `
-        <div class="lobby-center-label">Room Code</div>
-        <div class="lobby-center-code">${escapeHTML(lobby.roomCode)}</div>
-        <div class="lobby-center-actions">
-          <button id="btn-center-copy-code" class="lobby-copy-btn lobby-copy-code">📋 Copy Code</button>
-          <button id="btn-center-copy-link" class="lobby-copy-btn lobby-copy-link">🔗 Copy Invite</button>
-        </div>
-      `;
-      document.getElementById('btn-center-copy-code').onclick = e => {
+    const privacyControl = isHost
+      ? `<button id="btn-center-privacy" type="button" role="switch" aria-checked="${isPrivate}"
+           class="privacy-switch ${isPrivate ? 'is-private' : 'is-public'}"
+           title="${isPrivate ? 'Private: join by code only. Tap to make Public' : 'Public: shown in Open Rooms. Tap to make Private'}">
+           <span>${isPrivate ? '🔒 Private' : '🌐 Public'}</span>
+           <span class="privacy-switch-track"><span class="privacy-switch-thumb"></span></span>
+         </button>`
+      : `<div class="lobby-privacy-pill ${isPrivate ? 'is-private' : 'is-public'}">
+           <span>${isPrivate ? '🔒 Private' : '🌐 Public'}</span>
+         </div>`;
+
+    centerCard.innerHTML = `
+      <div class="lobby-center-label">Room Code</div>
+      <div class="lobby-center-code">${escapeHTML(lobby.roomCode)}</div>
+      ${privacyControl}
+      <div class="lobby-center-actions">
+        <button id="btn-center-copy-code" class="lobby-copy-btn lobby-copy-code">📋 Copy Code</button>
+        <button id="btn-center-copy-link" class="lobby-copy-btn lobby-copy-link">🔗 Copy Invite</button>
+      </div>
+    `;
+    const privacyBtn = document.getElementById('btn-center-privacy');
+    if (privacyBtn) {
+      privacyBtn.onclick = () => {
         sfx.play('click');
-        copyTextWithFeedback(e.currentTarget, lobby.roomCode, lobby.roomCode);
-      };
-      document.getElementById('btn-center-copy-link').onclick = e => {
-        sfx.play('click');
-        copyTextWithFeedback(e.currentTarget, getInviteUrl(lobby.roomCode), lobby.roomCode);
+        mpClient.setRoomPrivacy(!isPrivate);
       };
     }
+    document.getElementById('btn-center-copy-code').onclick = e => {
+      sfx.play('click');
+      copyTextWithFeedback(e.currentTarget, lobby.roomCode, lobby.roomCode);
+    };
+    document.getElementById('btn-center-copy-link').onclick = e => {
+      sfx.play('click');
+      copyTextWithFeedback(e.currentTarget, getInviteUrl(lobby.roomCode), lobby.roomCode);
+    };
   }
 
   if (mpClient.errorMsg) {
     setActionBanner({
       icon: '⚠️',
-      phase: isQuickPlay ? 'QUICK PLAY' : `ROOM ${lobby.roomCode}`,
+      phase: `ROOM ${lobby.roomCode}`,
       main: mpClient.errorMsg,
       sub: '',
       tone: 'challenge'
     });
-  } else if (isQuickPlay) {
-    if (bots.length > 0) {
-      setActionBanner({
-        icon: '🤖',
-        phase: 'QUICK PLAY',
-        main: `${bots.length} AI Bot${bots.length > 1 ? 's' : ''} joined`,
-        sub: 'Starting...',
-        tone: 'income'
-      });
-    } else if (lobby.players.length >= 2) {
-      setActionBanner({
-        icon: '⚡',
-        phase: 'QUICK PLAY',
-        main: `${lobby.players.length}/${maxPlayers} Matched`,
-        sub: `Starting in ${secLeft}s`,
-        tone: 'block'
-      });
-    } else {
-      setActionBanner({
-        icon: '⚡',
-        phase: 'QUICK PLAY',
-        main: `Finding Players (${lobby.players.length}/${maxPlayers})`,
-        sub: `Bots join in ${secLeft}s if empty`,
-        tone: 'block'
-      });
-    }
   } else if (isHost) {
+    const modePrefix = isPrivate ? 'Private • ' : 'Public • ';
     setActionBanner({
-      icon: '🌐',
+      icon: isPrivate ? '🔒' : '🌐',
       phase: `ROOM ${lobby.roomCode}`,
       main: `${totalPlayers}/${maxPlayers} Players`,
-      sub: totalPlayers < minPlayers ? 'Need 2+ players' : 'Ready',
+      sub: totalPlayers < minPlayers ? `${modePrefix}Need 2+` : `${modePrefix}Ready`,
       tone: 'block'
     });
   } else {
     const hostPlayer = lobby.players.find(p => p.isHost);
+    const hostName = hostPlayer ? hostPlayer.name : 'Host';
     setActionBanner({
-      icon: '🌐',
+      icon: isPrivate ? '🔒' : '🌐',
       phase: `ROOM ${lobby.roomCode}`,
       main: `${totalPlayers}/${maxPlayers} Players`,
-      sub: `Waiting for ${hostPlayer ? hostPlayer.name : 'Host'}`,
+      sub: isPrivate ? `Private • Host: ${hostName}` : `Waiting for ${hostName}`,
       tone: 'block'
     });
   }
@@ -231,7 +163,7 @@ export function renderBoardLobby() {
     profileEl.innerHTML = `
       <div class="avatar-wrap human-avatar-wrap" id="avatar-wrap-${mySeatId}">
         <div class="seat-badge">${mySeatId}</div>
-        <div class="avatar-frame">${getPlayerAvatarSVG(mySeatId)}</div>
+        <div class="avatar-frame">${getPlayerAvatarSVG(me?.avatarId || settings.avatarId)}</div>
         ${isHost ? '<span class="turn-tag">HOST</span>' : '<span class="turn-tag">YOU</span>'}
       </div>
       <div class="seat-name-row mt-1">
@@ -267,8 +199,8 @@ export function renderBoardLobby() {
         </div>
         <div class="avatar-wrap" id="avatar-wrap-${seatId}">
           <div class="seat-badge">${seatId}</div>
-          <div class="avatar-frame">${getPlayerAvatarSVG(seatId)}</div>
-          ${!isQuickPlay && human.isHost ? '<span class="turn-tag">HOST</span>' : ''}
+          <div class="avatar-frame">${getPlayerAvatarSVG(human.avatarId || seatId)}</div>
+          ${human.isHost ? '<span class="turn-tag">HOST</span>' : ''}
         </div>
         <div class="ai-cards-row">
           <div class="mini-card"><div class="mini-card-back">${getCardBackDiamondSVG(10, 14, 2.2)}</div></div>
@@ -300,14 +232,14 @@ export function renderBoardLobby() {
         </div>
         <div class="avatar-wrap" id="avatar-wrap-${seatId}">
           <div class="seat-badge">${seatId}</div>
-          <div class="avatar-frame">${getPlayerAvatarSVG(seatId)}</div>
+          <div class="avatar-frame">${getPlayerAvatarSVG(bot.avatarId || seatId)}</div>
         </div>
         <div class="ai-cards-row">
           <div class="mini-card"><div class="mini-card-back">${getCardBackDiamondSVG(10, 14, 2.2)}</div></div>
           <div class="mini-card"><div class="mini-card-back">${getCardBackDiamondSVG(10, 14, 2.2)}</div></div>
         </div>
         <div class="lobby-seat-tag ${isHost ? 'lobby-tag-remove' : 'lobby-tag-ready'}">
-          ${isHost ? '✕ Remove' : isQuickPlay ? 'Bot' : escapeHTML(bot.personality)}
+          ${isHost ? '✕ Remove' : escapeHTML(bot.personality)}
         </div>
       `;
       if (isHost) {
@@ -319,24 +251,52 @@ export function renderBoardLobby() {
       continue;
     }
 
-    // Open / Empty seat: Host taps directly on the seat to add an AI bot in custom rooms; waiting indicator in Quick Play
-    seatEl.className = `ai-seat seat-lobby-empty ${canAddBot ? 'seat-lobby-clickable' : ''}`;
+    // Open / Empty seat: Guests tap to sit; Host can tap + Bot or Sit to move seat
+    seatEl.className = 'ai-seat seat-lobby-empty seat-lobby-clickable';
     seatEl.innerHTML = `
       <div class="seat-name-row">
         <span class="seat-name text-slate-400">Seat ${seatId}</span>
       </div>
       <div class="avatar-wrap seat-lobby-empty-avatar">
         <div class="seat-badge">${seatId}</div>
-        <span class="seat-lobby-plus">${canAddBot ? '+' : isQuickPlay ? '⏳' : '•'}</span>
+        <span class="seat-lobby-plus">${canAddBot ? '+' : '🪑'}</span>
       </div>
-      <div class="lobby-seat-tag ${canAddBot ? 'lobby-tag-add' : 'lobby-tag-wait'}">
-        ${canAddBot ? '+ Bot' : isQuickPlay ? 'Waiting...' : 'Empty'}
-      </div>
+      ${isHost ? `
+        <div class="lobby-seat-actions">
+          ${canAddBot ? `<button class="lobby-seat-tag lobby-tag-add" data-add-bot="${seatId}">+ Bot</button>` : ''}
+          <button class="lobby-seat-tag lobby-tag-sit" data-sit-seat="${seatId}">🪑 Sit</button>
+        </div>
+      ` : `
+        <div class="lobby-seat-tag lobby-tag-sit">🪑 Sit</div>
+      `}
     `;
-    if (canAddBot) {
+    if (isHost) {
+      if (canAddBot) {
+        seatEl.onclick = () => {
+          sfx.play('click');
+          mpClient.addBot(null, seatId);
+        };
+      }
+      const addBotBtn = seatEl.querySelector(`[data-add-bot="${seatId}"]`);
+      if (addBotBtn) {
+        addBotBtn.onclick = e => {
+          e.stopPropagation();
+          sfx.play('click');
+          mpClient.addBot(null, seatId);
+        };
+      }
+      const sitBtn = seatEl.querySelector(`[data-sit-seat="${seatId}"]`);
+      if (sitBtn) {
+        sitBtn.onclick = e => {
+          e.stopPropagation();
+          sfx.play('click');
+          mpClient.changeSeat(seatId);
+        };
+      }
+    } else {
       seatEl.onclick = () => {
         sfx.play('click');
-        mpClient.addBot(null, seatId);
+        mpClient.changeSeat(seatId);
       };
     }
   }
@@ -344,52 +304,30 @@ export function renderBoardLobby() {
   // Bottom Tray Controls
   const tray = document.getElementById('bottom-tray');
   if (tray) {
-    if (isQuickPlay) {
-      const trayHint = bots.length > 0
-        ? `${bots.length} bot${bots.length > 1 ? 's' : ''} joined — starting...`
-        : lobby.players.length >= 2
-          ? `Starting in ${secLeft}s...`
-          : `Waiting (${secLeft}s)...`;
+    const hintText = isHost
+      ? 'Tap + for Bot, or Sit to move to an empty seat'
+      : 'Tap any empty seat to move';
 
-      tray.innerHTML = `
-        <div class="reaction-bar-wrap">
-          <div id="quickplay-tray-hint" class="dock-hint-strip ${mpClient.errorMsg ? 'text-rose-300' : 'text-sky-200'}">
-            ${escapeHTML(mpClient.errorMsg || trayHint)}
-          </div>
-          <div class="reaction-btn-grid">
-            <button id="btn-board-leave" class="react-btn react-challenge">
-              <span class="react-btn-row"><span>✕</span><span>Cancel Quick Play</span></span>
-            </button>
-          </div>
+    tray.innerHTML = `
+      <div class="reaction-bar-wrap">
+        <div class="dock-hint-strip ${mpClient.errorMsg ? 'text-rose-300' : 'text-amber-200'}">
+          ${escapeHTML(mpClient.errorMsg || hintText)}
         </div>
-      `;
-    } else {
-      const hintText = isHost
-        ? `Tap + on empty seat to add Bot`
-        : `Waiting for host`;
-
-      tray.innerHTML = `
-        <div class="reaction-bar-wrap">
-          <div class="dock-hint-strip ${mpClient.errorMsg ? 'text-rose-300' : 'text-amber-200'}">
-            ${escapeHTML(mpClient.errorMsg || hintText)}
-          </div>
-          <div class="reaction-btn-grid">
-            <button id="btn-board-leave" class="react-btn react-challenge">
-              <span class="react-btn-row"><span>🚪</span><span>Leave Room</span></span>
+        <div class="reaction-btn-grid">
+          <button id="btn-board-leave" class="react-btn react-challenge">
+            <span class="react-btn-row"><span>🚪</span><span>Leave Room</span></span>
+          </button>
+          ${isHost ? `
+            <button id="btn-board-start" class="react-btn react-pass ${!canStart ? 'opacity-45' : ''}" ${!canStart ? 'disabled' : ''}>
+              <span class="react-btn-row"><span>▶</span><span>${canStart ? `Start (${totalPlayers}P)` : 'Need 2+'}</span></span>
             </button>
-            ${isHost ? `
-              <button id="btn-board-start" class="react-btn react-pass ${!canStart ? 'opacity-45' : ''}" ${!canStart ? 'disabled' : ''}>
-                <span class="react-btn-row"><span>▶</span><span>${canStart ? `Start (${totalPlayers}P)` : 'Need 2+'}</span></span>
-              </button>
-            ` : ''}
-          </div>
+          ` : ''}
         </div>
-      `;
-    }
+      </div>
+    `;
 
     document.getElementById('btn-board-leave').onclick = () => {
       sfx.play('click');
-      stopQuickPlayTick();
       mpClient.leaveRoom();
     };
     const startBtn = document.getElementById('btn-board-start');
@@ -399,18 +337,6 @@ export function renderBoardLobby() {
         mpClient.startMatch();
       };
     }
-  }
-
-  // Keep live countdown synchronized while Quick Play queue is ticking
-  stopQuickPlayTick();
-  if (isQuickPlay && bots.length === 0) {
-    quickPlayIntervalId = setInterval(() => {
-      if (!mpClient.showingBoardLobby || !mpClient.lobby?.quickPlayActive) {
-        stopQuickPlayTick();
-        return;
-      }
-      updateQuickPlayCountdownDOM(mpClient.lobby);
-    }, 150);
   }
 }
 
@@ -430,6 +356,7 @@ export function renderLobbyModal() {
   const bots = lobby.bots || [];
   const totalPlayers = lobby.players.length + bots.length;
   const maxPlayers = lobby.maxPlayers || 5;
+  const isPrivate = Boolean(lobby.isPrivate);
 
   panel.innerHTML = `
     <div class="flex items-center justify-between mb-3">
@@ -440,7 +367,7 @@ export function renderLobbyModal() {
       ${errorBanner}
       <div class="bg-slate-900/80 p-2.5 rounded-xl border border-amber-500/35 flex items-center justify-between gap-2">
         <div>
-          <div class="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">Match In Progress (${totalPlayers}/${maxPlayers})</div>
+          <div class="text-[10px] font-extrabold text-slate-400 uppercase tracking-wider">${isPrivate ? '🔒 Private' : '🌐 Public'} • In Progress (${totalPlayers}/${maxPlayers})</div>
           <div class="font-display text-xl font-bold text-amber-300 tracking-widest">${escapeHTML(lobby.roomCode)}</div>
         </div>
         <button id="btn-copy-invite" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 font-bold text-[11px]">
@@ -475,7 +402,7 @@ export function bindLobbyUI({ onSwitchToSolo }) {
 
   document.getElementById('btn-lobby').onclick = () => {
     sfx.play('click');
-    if (mpClient.showingBoardLobby && mpClient.roomCode && !mpClient.lobby?.quickPlayActive) {
+    if (mpClient.showingBoardLobby && mpClient.roomCode) {
       copyTextWithFeedback(document.getElementById('match-mode-label'), getInviteUrl(mpClient.roomCode), mpClient.roomCode);
       return;
     }

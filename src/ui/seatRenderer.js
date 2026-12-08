@@ -100,7 +100,7 @@ export function renderAllSeats(revealAllWinners = false) {
         </div>
         <div class="avatar-wrap" id="avatar-wrap-${p.id}" style="${avatarBorderStyle}">
           <div class="seat-badge">${p.id}</div>
-          <div class="avatar-frame">${getPlayerAvatarSVG(p.id)}</div>
+          <div class="avatar-frame">${getPlayerAvatarSVG(p.avatarId || p.id)}</div>
           ${isActive ? '<span class="turn-tag">TURN</span>' : ''}
           ${isTargeted ? `<div class="crosshair-overlay">${getCrosshairSVG()}</div>` : ''}
           ${p.eliminated ? `<div class="lose-badge-overlay"><span class="lose-badge-text">LOSE</span></div>` : ''}
@@ -145,7 +145,7 @@ export function renderAllSeats(revealAllWinners = false) {
       ${isTargeted ? `<div class="target-tag-anchor"><span class="target-tag">${escapeHTML(state.targetMark.label)}</span></div>` : ''}
       <div class="avatar-wrap human-avatar-wrap" id="avatar-wrap-${localPlayer.id}">
         <div class="seat-badge">${localPlayer.id}</div>
-        <div class="avatar-frame">${getPlayerAvatarSVG(localPlayer.id)}</div>
+        <div class="avatar-frame">${getPlayerAvatarSVG(localPlayer.avatarId || localPlayer.id)}</div>
         ${isActive ? '<span class="turn-tag">TURN</span>' : ''}
         ${isTargeted ? `<div class="crosshair-overlay">${getCrosshairSVG()}</div>` : ''}
         ${localPlayer.eliminated ? `<div class="lose-badge-overlay"><span class="lose-badge-text">LOSE</span></div>` : ''}

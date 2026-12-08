@@ -3,9 +3,10 @@
  */
 
 import { ROLES, ROLE_ORDER } from '../config/roles.js';
-import { settings, applySpeedVars } from '../config/settings.js';
+import { settings, applySpeedVars, AVATAR_OPTIONS } from '../config/settings.js';
 import { state, uiFlow, getPlayer, escapeHTML } from '../state/gameState.js';
 import { sfx } from '../audio/soundEngine.js';
+import { mpClient } from '../network/multiplayerClient.js';
 import { getRolePortraitSVG, getRoleIconMini, getPlayerAvatarSVG } from './svgAssets.js';
 import { renderAllSeats, showEmoteOnPlayer, showQuickChatOnPlayer } from './seatRenderer.js';
 import { bindTargetSelectionButtons } from './actionDock.js';
@@ -46,6 +47,48 @@ export function syncSpeedButtons() {
     btn.className = active
       ? 'speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-amber-400 text-slate-950 border border-amber-200'
       : 'speed-opt py-1.5 rounded-lg text-[10.5px] font-bold bg-slate-800 text-slate-300 border border-slate-700';
+  });
+}
+
+export function renderAvatarPicker() {
+  const container = document.getElementById('settings-avatar-picker');
+  if (!container) return;
+
+  const currentOpt = AVATAR_OPTIONS.find(a => a.id === settings.avatarId) || AVATAR_OPTIONS[0];
+  container.innerHTML = `
+    <div class="flex items-center justify-between mb-1.5">
+      <div class="font-extrabold text-slate-100">Character Photo</div>
+      <span class="text-[10px] font-bold text-amber-300">${escapeHTML(currentOpt.label)}</span>
+    </div>
+    <div class="grid grid-cols-5 gap-2">
+      ${AVATAR_OPTIONS.map(opt => {
+        const selected = settings.avatarId === opt.id;
+        return `
+          <button type="button" class="avatar-opt flex flex-col items-center gap-0.5 group" data-avatar-id="${opt.id}" title="${escapeHTML(opt.label)}">
+            <div class="w-11 h-11 rounded-full overflow-hidden border-2 transition ${selected ? 'border-amber-300 ring-2 ring-amber-400/60 scale-105 shadow-lg' : 'border-slate-600 opacity-75 group-hover:opacity-100 group-hover:border-slate-400'}">
+              ${getPlayerAvatarSVG(opt.id)}
+            </div>
+            <span class="text-[9px] font-extrabold leading-tight truncate max-w-full ${selected ? 'text-amber-300' : 'text-slate-400'}">${escapeHTML(opt.label)}</span>
+          </button>`;
+      }).join('')}
+    </div>
+  `;
+
+  container.querySelectorAll('.avatar-opt').forEach(btn => {
+    btn.onclick = () => {
+      sfx.play('click');
+      settings.avatarId = btn.getAttribute('data-avatar-id');
+      renderAvatarPicker();
+      const menuPreview = document.getElementById('menu-avatar-preview');
+      if (menuPreview) menuPreview.innerHTML = getPlayerAvatarSVG(settings.avatarId);
+      if (state.mode === 'solo') {
+        const human = getPlayer(1);
+        if (human) human.avatarId = settings.avatarId;
+        renderAllSeats();
+      } else if (mpClient.roomCode) {
+        mpClient.updateProfile(settings.playerName, settings.avatarId);
+      }
+    };
   });
 }
 
@@ -118,7 +161,7 @@ export function openMatchSummaryModal(humanWon, winner) {
       ${humanWon ? 'VICTORY!' : 'DEFEAT'}
     </div>
     <div class="w-14 h-14 mx-auto rounded-full border-2 border-amber-400 overflow-hidden mb-1 shadow-lg">
-      ${getPlayerAvatarSVG(myId)}
+      ${getPlayerAvatarSVG(localPlayer?.avatarId || (state.mode === 'solo' ? settings.avatarId : myId))}
     </div>
     <div class="font-display font-bold text-sm text-white mb-3">${escapeHTML(localPlayer ? localPlayer.name : 'You')}</div>
 
@@ -181,18 +224,20 @@ export function bindStaticUI({ onNewMatch }) {
     if (uiFlow.onOpenMenu) uiFlow.onOpenMenu();
   };
 
-  const commitSettingsName = () => {
+  const commitSettingsName = (syncRemote = false) => {
     const val = document.getElementById('input-player-name').value.trim();
-    if (!val) return;
-    settings.playerName = val;
-    const menuNameEl = document.getElementById('menu-player-name');
-    if (menuNameEl) menuNameEl.value = settings.playerName;
-    const lobbyNameEl = document.getElementById('lobby-player-name');
-    if (lobbyNameEl) lobbyNameEl.value = settings.playerName;
-    if (state.mode === 'solo') {
-      const human = getPlayer(1);
-      if (human) human.name = settings.playerName;
-      renderAllSeats();
+    if (val) {
+      settings.playerName = val;
+      const menuNameEl = document.getElementById('menu-player-name');
+      if (menuNameEl) menuNameEl.value = settings.playerName;
+      if (state.mode === 'solo') {
+        const human = getPlayer(1);
+        if (human) human.name = settings.playerName;
+        renderAllSeats();
+      }
+    }
+    if (syncRemote && mpClient.roomCode) {
+      mpClient.updateProfile(settings.playerName, settings.avatarId);
     }
   };
 
@@ -200,29 +245,30 @@ export function bindStaticUI({ onNewMatch }) {
     sfx.play('click');
     closePopovers();
     document.getElementById('input-player-name').value = settings.playerName;
+    renderAvatarPicker();
     syncAudioButtons();
     syncTimerToggle();
     syncSpeedButtons();
     document.getElementById('settings-overlay').classList.add('active');
   };
 
-  document.getElementById('input-player-name').oninput = () => commitSettingsName();
+  document.getElementById('input-player-name').oninput = () => commitSettingsName(false);
 
   document.getElementById('close-settings').onclick = () => {
     sfx.play('click');
-    commitSettingsName();
+    commitSettingsName(true);
     document.getElementById('settings-overlay').classList.remove('active');
   };
 
   document.getElementById('btn-save-settings').onclick = () => {
     sfx.play('click');
-    commitSettingsName();
+    commitSettingsName(true);
     document.getElementById('settings-overlay').classList.remove('active');
   };
 
   document.getElementById('btn-new-match-settings').onclick = () => {
     sfx.play('click');
-    commitSettingsName();
+    commitSettingsName(true);
     if (state.mode === 'online' && uiFlow.onOpenLobby) {
       document.getElementById('settings-overlay').classList.remove('active');
       uiFlow.onOpenLobby();
@@ -320,6 +366,7 @@ export function bindStaticUI({ onNewMatch }) {
     document.getElementById(id).addEventListener('click', e => {
       if (e.target.id === id) {
         sfx.play('click');
+        if (id === 'settings-overlay') commitSettingsName(true);
         document.getElementById(id).classList.remove('active');
       }
     });

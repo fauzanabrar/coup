@@ -156,13 +156,14 @@ test('settings loadSettings and saveSettings persist preferences and playerName 
   assert.deepEqual(loadSettings(mockStorage), DEFAULT_SETTINGS);
 
   const saved = saveSettings(
-    { playerName: '  RizkyPro123456789  ', sfx: false, timerEnabled: false, animSpeed: 'fast' },
+    { playerName: '  RizkyPro123456789  ', avatarId: 'SHADOW', sfx: false, timerEnabled: false, animSpeed: 'fast' },
     mockStorage
   );
   assert.equal(saved, true);
 
   const reloaded = loadSettings(mockStorage);
   assert.equal(reloaded.playerName, 'RizkyPro123456');
+  assert.equal(reloaded.avatarId, 'SHADOW');
   assert.equal(reloaded.sfx, false);
   assert.equal(reloaded.timerEnabled, false);
   assert.equal(reloaded.animSpeed, 'fast');
@@ -171,7 +172,7 @@ test('settings loadSettings and saveSettings persist preferences and playerName 
   mockStorage.setItem(SETTINGS_STORAGE_KEY, '{bad json');
   assert.deepEqual(loadSettings(mockStorage), DEFAULT_SETTINGS);
 
-  mockStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ playerName: '   ', sfx: 'yes', animSpeed: 'slow' }));
+  mockStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ playerName: '   ', avatarId: '<bad>', sfx: 'yes', animSpeed: 'slow' }));
   assert.deepEqual(loadSettings(mockStorage), DEFAULT_SETTINGS);
 });
 
@@ -185,11 +186,13 @@ test('settings proxy auto-persists changes to global localStorage when available
 
   try {
     settings.playerName = '  Budi  ';
+    settings.avatarId = 'BARON';
     settings.sfx = false;
     settings.animSpeed = 'fast';
 
     const stored = loadSettings();
     assert.equal(stored.playerName, 'Budi');
+    assert.equal(stored.avatarId, 'BARON');
     assert.equal(stored.sfx, false);
     assert.equal(stored.animSpeed, 'fast');
   } finally {

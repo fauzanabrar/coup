@@ -37,6 +37,7 @@ export function sanitizeStateForViewer(roomState, viewerSeatId) {
     players: roomState.players.map(p => ({
       id: p.id,
       name: p.name,
+      avatarId: p.avatarId || String(p.id),
       isHuman: p.isHuman,
       connected: p.connected,
       eliminated: p.eliminated,
@@ -57,6 +58,7 @@ function createRoomPlayers(seatRoster, botRosterOrFlag = []) {
   const players = seatRoster.map(seat => ({
     id: seat.seatId,
     name: seat.name,
+    avatarId: seat.avatarId || String(seat.seatId),
     isHuman: true,
     connected: seat.connected,
     personality: 'human',
@@ -71,6 +73,7 @@ function createRoomPlayers(seatRoster, botRosterOrFlag = []) {
         players.push({
           id: bot.seatId,
           name: bot.name || `Bot ${bot.seatId}`,
+          avatarId: bot.avatarId || String(bot.seatId),
           isHuman: false,
           connected: true,
           personality: bot.personality || AI_PERSONALITIES[botIdx % AI_PERSONALITIES.length],
@@ -87,6 +90,7 @@ function createRoomPlayers(seatRoster, botRosterOrFlag = []) {
         players.push({
           id: seatId,
           name: `Bot ${seatId}`,
+          avatarId: String(seatId),
           isHuman: false,
           connected: true,
           personality: AI_PERSONALITIES[botIdx % AI_PERSONALITIES.length],

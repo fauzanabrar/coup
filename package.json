@@ -1,7 +1,7 @@
 {
   "name": "coup-tabletop-game",
   "version": "2.0.0",
-  "description": "2-5 player Coup tabletop card game with Solo AI, 10s Quick Play matchmaking, and Bun WebSocket multiplayer rooms.",
+  "description": "2-5 player Coup tabletop card game with open room list, Quick Play, and Bun WebSocket multiplayer rooms.",
   "type": "module",
   "scripts": {
     "start": "bun run server/index.js",

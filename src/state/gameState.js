@@ -70,14 +70,25 @@ export function createInitialPlayers(playerName = settings.playerName, totalPlay
     { name: 'Player 09844', personality: 'analytical' },
     { name: 'Player 09852', personality: 'bluffer' }
   ];
+  const aiAvatars = ['2', '3', '4', '5', '1'].filter(id => id !== settings.avatarId);
 
   const players = [
-    { id: 1, name: playerName || 'Player 064', isHuman: true, personality: 'human', coins: 0, cards: [], eliminated: false }
+    {
+      id: 1,
+      name: playerName || 'Player 064',
+      avatarId: settings.avatarId || '1',
+      isHuman: true,
+      personality: 'human',
+      coins: 0,
+      cards: [],
+      eliminated: false
+    }
   ];
   for (let i = 0; i < count - 1; i++) {
     players.push({
       id: i + 2,
       name: aiRoster[i].name,
+      avatarId: aiAvatars[i % aiAvatars.length],
       isHuman: false,
       personality: aiRoster[i].personality,
       coins: 0,

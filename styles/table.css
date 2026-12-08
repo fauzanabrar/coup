@@ -432,39 +432,100 @@
   color: #ffffff;
 }
 
-/* Quick Play Center Countdown Card */
-.quickplay-countdown-num {
-  font-family: 'Fredoka', sans-serif;
-  font-size: 26px;
-  font-weight: 700;
-  color: #fde047;
-  line-height: 1.05;
-  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.65);
-}
-
-.quickplay-bar-track {
-  width: 100%;
-  height: 6px;
+.lobby-privacy-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 3px 9px;
   border-radius: 999px;
-  background: rgba(30, 41, 59, 0.95);
-  border: 1px solid rgba(148, 163, 184, 0.3);
-  overflow: hidden;
-  margin: 2px 0;
-}
-
-.quickplay-bar-fill {
-  height: 100%;
-  background: linear-gradient(90deg, #38bdf8, #fde047);
-  transition: width 0.15s linear;
-}
-
-.quickplay-bar-done {
-  background: linear-gradient(90deg, #4ade80, #22c55e);
-}
-
-.quickplay-status-text {
+  font-family: 'Fredoka', sans-serif;
   font-size: 10px;
-  font-weight: 800;
-  color: #cbd5e1;
-  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  border: 1px solid transparent;
+  transition: filter 0.12s ease, transform 0.1s ease;
+}
+
+.lobby-privacy-pill.is-public {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+
+.lobby-privacy-pill.is-private {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+.privacy-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 7px 2px 9px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  font-family: 'Fredoka', sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, filter 0.12s ease;
+}
+
+.privacy-switch:hover {
+  filter: brightness(1.1);
+}
+
+.privacy-switch:active {
+  transform: scale(0.97);
+}
+
+.privacy-switch.is-public {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.55);
+  color: #a7f3d0;
+}
+
+.privacy-switch.is-private {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.65);
+  color: #fde68a;
+}
+
+.privacy-switch-track {
+  position: relative;
+  width: 28px;
+  height: 15px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  flex-shrink: 0;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.privacy-switch.is-public .privacy-switch-track {
+  background: rgba(16, 185, 129, 0.5);
+  border-color: #6ee7b7;
+}
+
+.privacy-switch.is-private .privacy-switch-track {
+  background: rgba(245, 158, 11, 0.5);
+  border-color: #fcd34d;
+}
+
+.privacy-switch-thumb {
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
+  transition: transform 0.16s ease;
+}
+
+.privacy-switch.is-private .privacy-switch-thumb {
+  transform: translateX(13px);
 }

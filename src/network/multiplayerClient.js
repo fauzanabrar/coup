@@ -45,19 +45,21 @@ const STORAGE_KEY = 'coup_multiplayer_session';
 class MultiplayerClient {
   constructor() {
     this.ws = null;
+    this.connectPromise = null;
     this.connected = false;
     this.heartbeatId = null;
     this.mySeatId = 1;
     this.roomCode = null;
     this.playerToken = null;
     this.lobby = null;
+    this.roomList = [];
+    this.roomListLoaded = false;
     this.errorMsg = '';
     this.showingBoardLobby = false;
-    this.quickPlayTargetAt = 0;
-    this.quickPlayTotalMs = 10000;
     this.onLobbyChange = null;
     this.onBoardLobbyRender = null;
     this.onMainMenuRefresh = null;
+    this.onRoomListChange = null;
     this.onSwitchToSolo = null;
   }
 
@@ -82,23 +84,30 @@ class MultiplayerClient {
     } catch (_) {}
   }
 
-  connect() {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+  connect({ silent = false } = {}) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       return Promise.resolve();
+    }
+    if (this.connectPromise) {
+      return this.connectPromise;
     }
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${window.location.host}/ws`;
 
-    return new Promise((resolve, reject) => {
+    this.connectPromise = new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
+      let settled = false;
 
       ws.onopen = () => {
+        settled = true;
+        this.connectPromise = null;
         this.connected = true;
-        this.errorMsg = '';
+        if (!silent) this.errorMsg = '';
         this.startHeartbeat();
         this.notifyLobby();
+        this.notifyRoomList();
         resolve();
       };
 
@@ -112,17 +121,32 @@ class MultiplayerClient {
       };
 
       ws.onerror = () => {
-        this.errorMsg = 'Unable to connect to multiplayer server.';
-        this.notifyLobby();
-        reject(new Error('WS_CONNECT_ERROR'));
+        this.connectPromise = null;
+        if (!silent) {
+          this.errorMsg = 'Unable to connect to multiplayer server.';
+          this.notifyLobby();
+        }
+        this.notifyRoomList();
+        if (!settled) {
+          settled = true;
+          reject(new Error('WS_CONNECT_ERROR'));
+        }
       };
 
       ws.onclose = () => {
+        this.connectPromise = null;
         this.connected = false;
         this.stopHeartbeat();
         this.notifyLobby();
+        this.notifyRoomList();
+        if (!settled) {
+          settled = true;
+          reject(new Error('WS_CLOSED'));
+        }
       };
     });
+
+    return this.connectPromise;
   }
 
   startHeartbeat() {
@@ -147,34 +171,47 @@ class MultiplayerClient {
     return true;
   }
 
-  async createRoom(playerName) {
-    this.errorMsg = '';
-    await this.connect();
-    this.send(CLIENT_MSG.CREATE_ROOM, { playerName });
-  }
+  async refreshRoomList({ silent = true } = {}) {
+    try {
+      const res = await fetch('/rooms', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data?.rooms)) {
+          this.roomList = data.rooms;
+          this.roomListLoaded = true;
+          this.notifyRoomList();
+        }
+      }
+    } catch (_) {
+      // Fallback to WebSocket room list below
+    }
 
-  async quickPlay(playerName) {
-    this.errorMsg = '';
-    await this.connect();
-    this.send(CLIENT_MSG.QUICK_PLAY, { playerName });
-  }
-
-  syncQuickPlayClock(lobby) {
-    if (lobby?.quickPlayActive) {
-      const remaining = Number(lobby.quickPlayRemainingMs) || 0;
-      this.quickPlayTotalMs = Number(lobby.quickPlayTotalMs) || 10000;
-      this.quickPlayTargetAt = Date.now() + remaining;
-    } else {
-      this.quickPlayTargetAt = 0;
+    try {
+      await this.connect({ silent });
+      this.send(CLIENT_MSG.LIST_ROOMS);
+    } catch (_) {
+      // Keep current roomList state; UI will show offline/retry if needed
     }
   }
 
-  async joinRoom(roomCode, playerName) {
+  async createRoom(playerName, isPrivate = false, avatarId = settings.avatarId) {
+    this.errorMsg = '';
+    await this.connect();
+    this.send(CLIENT_MSG.CREATE_ROOM, { playerName, isPrivate: Boolean(isPrivate), avatarId });
+  }
+
+  async quickPlay(playerName, avatarId = settings.avatarId) {
+    this.errorMsg = '';
+    await this.connect();
+    this.send(CLIENT_MSG.QUICK_PLAY, { playerName, avatarId });
+  }
+
+  async joinRoom(roomCode, playerName, avatarId = settings.avatarId) {
     this.errorMsg = '';
     await this.connect();
     const saved = this.getSession();
     const token = saved && saved.roomCode === roomCode.toUpperCase() ? saved.playerToken : null;
-    this.send(CLIENT_MSG.JOIN_ROOM, { roomCode, playerName, playerToken: token });
+    this.send(CLIENT_MSG.JOIN_ROOM, { roomCode, playerName, playerToken: token, avatarId });
   }
 
   async reconnectSavedSession() {
@@ -184,8 +221,18 @@ class MultiplayerClient {
     this.send(CLIENT_MSG.RECONNECT, { roomCode: saved.roomCode, playerToken: saved.playerToken });
   }
 
-  setFillWithBots(fillWithBots) {
-    this.send(CLIENT_MSG.SET_ROOM_OPTIONS, { fillWithBots });
+  setRoomPrivacy(isPrivate) {
+    if (!this.lobby || this.lobby.hostSeatId !== this.mySeatId) return;
+    this.send(CLIENT_MSG.SET_ROOM_OPTIONS, { isPrivate: Boolean(isPrivate) });
+  }
+
+  changeSeat(seatId) {
+    this.send(CLIENT_MSG.CHANGE_SEAT, { seatId });
+  }
+
+  updateProfile(playerName = settings.playerName, avatarId = settings.avatarId) {
+    if (!this.roomCode) return;
+    this.send(CLIENT_MSG.UPDATE_PROFILE, { playerName, avatarId });
   }
 
   addBot(personality = null, seatId = null) {
@@ -210,7 +257,6 @@ class MultiplayerClient {
     this.playerToken = null;
     this.lobby = null;
     this.showingBoardLobby = false;
-    this.quickPlayTargetAt = 0;
     this.clearSession();
     state.mode = 'solo';
     state.roomCode = null;
@@ -224,6 +270,12 @@ class MultiplayerClient {
     document.getElementById('lobby-center-card')?.classList.add('hidden');
     this.notifyLobby();
     if (!silentSwitch && this.onSwitchToSolo) this.onSwitchToSolo();
+  }
+
+  notifyRoomList() {
+    if (this.onRoomListChange && document.getElementById('main-menu-overlay')?.classList.contains('active')) {
+      this.onRoomListChange();
+    }
   }
 
   notifyLobby() {
@@ -265,6 +317,7 @@ class MultiplayerClient {
     document.getElementById('spotlight-overlay')?.classList.remove('active');
     document.getElementById('summary-overlay')?.classList.remove('active');
     document.getElementById('lobby-overlay')?.classList.remove('active');
+    document.getElementById('join-code-overlay')?.classList.remove('active');
     document.getElementById('main-menu-overlay')?.classList.remove('active');
 
     uiFlow.onSendEmote = emote => this.send(CLIENT_MSG.SEND_EMOTE, { emote });
@@ -277,7 +330,6 @@ class MultiplayerClient {
   enterOnlineMode(roomCode, mySeatId, remoteMatchId = null) {
     // Bump matchId to cleanly cancel any running local Solo match loop
     this.showingBoardLobby = false;
-    this.quickPlayTargetAt = 0;
     state.matchId = remoteMatchId ?? (state.matchId + 1);
     state.mode = 'online';
     state.roomCode = roomCode;
@@ -289,6 +341,7 @@ class MultiplayerClient {
     document.getElementById('spotlight-overlay').classList.remove('active');
     document.getElementById('summary-overlay').classList.remove('active');
     document.getElementById('lobby-overlay').classList.remove('active');
+    document.getElementById('join-code-overlay')?.classList.remove('active');
     document.getElementById('main-menu-overlay')?.classList.remove('active');
     const centerHub = document.getElementById('center-hub');
     if (centerHub) centerHub.style.display = '';
@@ -308,6 +361,12 @@ class MultiplayerClient {
       case SERVER_MSG.PONG:
         break;
 
+      case SERVER_MSG.ROOM_LIST:
+        this.roomList = Array.isArray(msg.rooms) ? msg.rooms : [];
+        this.roomListLoaded = true;
+        this.notifyRoomList();
+        break;
+
       case SERVER_MSG.ERROR:
         this.errorMsg = msg.message || 'Server error';
         this.notifyLobby();
@@ -318,7 +377,6 @@ class MultiplayerClient {
         this.mySeatId = msg.mySeatId;
         this.playerToken = msg.playerToken;
         this.lobby = msg.lobby;
-        this.syncQuickPlayClock(msg.lobby);
         this.errorMsg = '';
         this.saveSession(msg.roomCode, msg.playerToken);
         if (!msg.lobby?.inMatch) {
@@ -326,14 +384,23 @@ class MultiplayerClient {
         } else {
           this.showingBoardLobby = false;
           document.getElementById('lobby-overlay')?.classList.remove('active');
+          document.getElementById('join-code-overlay')?.classList.remove('active');
           document.getElementById('main-menu-overlay')?.classList.remove('active');
         }
         this.notifyLobby();
         break;
 
+      case SERVER_MSG.SEAT_CHANGED:
+        this.mySeatId = msg.mySeatId;
+        state.mySeatId = msg.mySeatId;
+        if (msg.lobby) this.lobby = msg.lobby;
+        this.errorMsg = '';
+        this.notifyLobby();
+        break;
+
       case SERVER_MSG.LOBBY_UPDATE:
         this.lobby = msg;
-        this.syncQuickPlayClock(msg);
+        this.errorMsg = '';
         if (this.lobby?.players) {
           const me = this.lobby.players.find(p => p.seatId === this.mySeatId);
           if (me) settings.playerName = me.name;
@@ -352,7 +419,6 @@ class MultiplayerClient {
         this.playerToken = null;
         this.lobby = null;
         this.showingBoardLobby = false;
-        this.quickPlayTargetAt = 0;
         this.clearSession();
         if (msg.reason && msg.reason !== 'Left room.') {
           this.errorMsg = msg.reason;

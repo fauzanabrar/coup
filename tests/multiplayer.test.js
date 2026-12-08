@@ -432,14 +432,72 @@ describe('Room Lobby 2-5 Players & Host Bot Controls', () => {
   }, 20000);
 });
 
-describe('Quick Play Matchmaking Queue', () => {
-  test('default quick play wait timeout is 10 seconds', () => {
-    expect(ROOM_CONFIG.QUICK_PLAY_WAIT_MS).toBe(10000);
-  });
-
-  test('fills with random bots (1-4) and starts match when no other player joins', async () => {
+describe('Open Room List & Quick Play', () => {
+  test('lists unstarted rooms via /rooms and WebSocket ROOM_LIST, and excludes started matches', async () => {
     clearAllRooms();
-    const server = createCoupServer(0, { quickPlayWaitMs: 220, quickPlayRevealMs: 60, matchDelayScale: 0.2 });
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsObserver = new WebSocket(wsUrl);
+    const wsHost = new WebSocket(wsUrl);
+    const qObs = createMessageQueue(wsObserver);
+    const qHost = createMessageQueue(wsHost);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsObserver.onopen = res)),
+        new Promise(res => (wsHost.onopen = res))
+      ]);
+
+      const initialList = await qObs.waitFor(m => m.type === SERVER_MSG.ROOM_LIST);
+      expect(initialList.rooms).toEqual([]);
+
+      // Host creates a room -> observer receives updated ROOM_LIST
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'HostOne' }));
+      const joined = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      const listWithRoom = await qObs.waitFor(
+        m => m.type === SERVER_MSG.ROOM_LIST && m.rooms.length === 1
+      );
+      expect(listWithRoom.rooms[0]).toMatchObject({
+        roomCode: joined.roomCode,
+        hostName: 'HostOne',
+        playerCount: 1,
+        botCount: 0,
+        maxPlayers: 5,
+        isFull: false
+      });
+
+      const httpRooms = await fetch(`${baseUrl}/rooms`).then(r => r.json());
+      expect(httpRooms.ok).toBe(true);
+      expect(httpRooms.rooms).toHaveLength(1);
+      expect(httpRooms.rooms[0].roomCode).toBe(joined.roomCode);
+
+      // Host adds a bot and starts the match -> started room disappears from open room list
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT }));
+      const listWithBot = await qObs.waitFor(
+        m => m.type === SERVER_MSG.ROOM_LIST && m.rooms.length === 1 && m.rooms[0].botCount === 1
+      );
+      expect(listWithBot.rooms[0].totalCount).toBe(2);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      await qObs.waitFor(m => m.type === SERVER_MSG.ROOM_LIST && m.rooms.length === 0, 6000);
+
+      const httpRoomsAfterStart = await fetch(`${baseUrl}/rooms`).then(r => r.json());
+      expect(httpRoomsAfterStart.rooms).toEqual([]);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsObserver.close();
+      wsHost.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('Quick Play creates a new room with player as host when no open rooms exist', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const q1 = createMessageQueue(ws1);
@@ -447,35 +505,24 @@ describe('Quick Play Matchmaking Queue', () => {
     try {
       await new Promise(res => (ws1.onopen = res));
 
-      ws1.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'SoloQuick' }));
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickHost' }));
       const joined = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
-      expect(joined.lobby.isQuickPlay).toBe(true);
-      expect(joined.lobby.quickPlayActive).toBe(true);
-      expect(joined.lobby.quickPlayTotalMs).toBe(220);
+      expect(joined.isHost).toBe(true);
+      expect(joined.mySeatId).toBe(1);
+      expect(joined.lobby.hostSeatId).toBe(1);
       expect(joined.lobby.players).toHaveLength(1);
-      expect(joined.lobby.bots).toHaveLength(0);
+      expect(joined.lobby.players[0].isHost).toBe(true);
 
-      const botFillUpdate = await q1.waitFor(
-        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length >= 1 && m.bots.length <= 4,
-        4000
-      );
-      expect(botFillUpdate.bots.length).toBeGreaterThanOrEqual(1);
-      expect(botFillUpdate.bots.length).toBeLessThanOrEqual(4);
-      expect(botFillUpdate.quickPlayActive).toBe(true);
-      expect(botFillUpdate.inMatch).toBe(false);
+      // Host can add a bot and start the match directly
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT }));
+      await q1.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length === 1);
 
-      const startLobby = await q1.waitFor(
-        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.inMatch === true,
-        4000
-      );
-      expect(startLobby.quickPlayActive).toBe(false);
-
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
       const sync = await q1.waitFor(
-        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length >= 2 && m.state.players[0].cards.length === 2,
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 2 && m.state.players[0].cards.length === 2,
         6000
       );
-      expect(sync.state.players.length).toBe(1 + botFillUpdate.bots.length);
-      expect(sync.state.players.filter(p => p.isHuman)).toHaveLength(1);
+      expect(sync.state.players).toHaveLength(2);
 
       ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
     } finally {
@@ -485,54 +532,107 @@ describe('Quick Play Matchmaking Queue', () => {
     }
   }, 15000);
 
-  test('matches two players who click Quick Play within the wait window without adding bots', async () => {
+  test('Quick Play joins an available room from the list instead of creating a new one', async () => {
     clearAllRooms();
-    const server = createCoupServer(0, { quickPlayWaitMs: 350, quickPlayRevealMs: 60, matchDelayScale: 0.2 });
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const ws2 = new WebSocket(wsUrl);
+    const ws3 = new WebSocket(wsUrl);
     const q1 = createMessageQueue(ws1);
     const q2 = createMessageQueue(ws2);
+    const q3 = createMessageQueue(ws3);
 
     try {
       await Promise.all([
         new Promise(res => (ws1.onopen = res)),
-        new Promise(res => (ws2.onopen = res))
+        new Promise(res => (ws2.onopen = res)),
+        new Promise(res => (ws3.onopen = res))
       ]);
 
-      ws1.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickOne' }));
+      // ws1 hosts via Quick Play (no rooms yet)
+      ws1.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'HostPlayer' }));
       const j1 = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(j1.isHost).toBe(true);
 
-      ws2.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickTwo' }));
+      // ws2 joins via Quick Play -> lands in ws1's room as guest
+      ws2.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickGuest' }));
       const j2 = await q2.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
       expect(j2.roomCode).toBe(j1.roomCode);
+      expect(j2.isHost).toBe(false);
       expect(j2.mySeatId).toBe(2);
 
-      const sync1 = await q1.waitFor(
-        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 2 && m.state.players[0].cards.length === 2,
-        6000
-      );
-      expect(sync1.state.players.every(p => p.isHuman)).toBe(true);
+      // Create a second open room and verify ws3 Quick Play picks one of the open rooms
+      ws3.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'SecondHost' }));
+      const j3Create = await q3.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(j3Create.roomCode).not.toBe(j1.roomCode);
 
-      const sync2 = await q2.waitFor(
-        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 2 && m.state.players[1].cards.length === 2,
-        6000
-      );
-      expect(sync2.state.players.every(p => p.isHuman)).toBe(true);
+      const ws4 = new WebSocket(wsUrl);
+      const q4 = createMessageQueue(ws4);
+      try {
+        await new Promise(res => (ws4.onopen = res));
+        ws4.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickRandom' }));
+        const j4 = await q4.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+        expect([j1.roomCode, j3Create.roomCode]).toContain(j4.roomCode);
+        expect(j4.isHost).toBe(false);
+        ws4.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      } finally {
+        ws4.close();
+      }
 
       ws1.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
       ws2.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      ws3.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
     } finally {
       ws1.close();
       ws2.close();
+      ws3.close();
       clearAllRooms();
       server.stop(true);
     }
   }, 15000);
 
-  test('cancelling Quick Play cleans up the queue cleanly without starting a phantom match', async () => {
+  test('Quick Play skips full (5/5) rooms and creates a new room as host', async () => {
     clearAllRooms();
-    const server = createCoupServer(0, { quickPlayWaitMs: 250, quickPlayRevealMs: 50, matchDelayScale: 0.2 });
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const sockets = Array.from({ length: 6 }, () => new WebSocket(wsUrl));
+    const queues = sockets.map(createMessageQueue);
+
+    try {
+      await Promise.all(sockets.map(ws => new Promise(res => (ws.onopen = res))));
+
+      // Player 1 creates a room; Players 2..5 fill all 5 human seats
+      sockets[0].send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'P1' }));
+      const j0 = await queues[0].waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      for (let i = 1; i < 5; i++) {
+        sockets[i].send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: j0.roomCode, playerName: `P${i + 1}` }));
+        await queues[i].waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      }
+
+      // Room is listed as full in /rooms
+      const httpRooms = await fetch(`http://127.0.0.1:${server.port}/rooms`).then(r => r.json());
+      expect(httpRooms.rooms).toHaveLength(1);
+      expect(httpRooms.rooms[0].isFull).toBe(true);
+
+      // Player 6 clicks Quick Play -> cannot join full room, so creates new room as host
+      sockets[5].send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'P6' }));
+      const j5 = await queues[5].waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(j5.roomCode).not.toBe(j0.roomCode);
+      expect(j5.isHost).toBe(true);
+      expect(j5.mySeatId).toBe(1);
+
+      sockets.forEach(ws => ws.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM })));
+    } finally {
+      sockets.forEach(ws => ws.close());
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('leaving a Quick Play hosted room cleans it up from /rooms and /health', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
     const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
     const ws1 = new WebSocket(wsUrl);
     const q1 = createMessageQueue(ws1);
@@ -547,13 +647,359 @@ describe('Quick Play Matchmaking Queue', () => {
       const closed = await q1.waitFor(m => m.type === SERVER_MSG.ROOM_CLOSED);
       expect(closed.reason).toBe('Left room.');
 
-      await new Promise(res => setTimeout(res, 360));
-      const health = await fetch(`http://127.0.0.1:${server.port}/health`).then(r => r.json());
+      const [health, roomsRes] = await Promise.all([
+        fetch(`http://127.0.0.1:${server.port}/health`).then(r => r.json()),
+        fetch(`http://127.0.0.1:${server.port}/rooms`).then(r => r.json())
+      ]);
       expect(health.rooms).toBe(0);
+      expect(roomsRes.rooms).toEqual([]);
     } finally {
       ws1.close();
       clearAllRooms();
       server.stop(true);
     }
   }, 10000);
+
+  test('Quick Play skips rooms already in match and creates a new room as host', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res))
+      ]);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'BusyHost' }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length === 1);
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.inMatch === true);
+
+      // Guest clicks Quick Play while only an in-progress room exists -> creates a new room as host
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'FreshHost' }));
+      const jGuest = await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jGuest.roomCode).not.toBe(jHost.roomCode);
+      expect(jGuest.isHost).toBe(true);
+      expect(jGuest.mySeatId).toBe(1);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('host can toggle room between Public and Private; Private rooms hide from list/Quick Play and only accept room code joins', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    const wsQuick = new WebSocket(wsUrl);
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+    const qQuick = createMessageQueue(wsQuick);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res)),
+        new Promise(res => (wsQuick.onopen = res))
+      ]);
+
+      // 1. Host creates a Private room directly with CREATE_ROOM (isPrivate: true)
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'PrivHost', isPrivate: true }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jHost.lobby.isPrivate).toBe(true);
+
+      const httpRoomsInit = await fetch(`${baseUrl}/rooms`).then(r => r.json());
+      expect(httpRoomsInit.rooms).toEqual([]);
+
+      // 2. Host toggles room to Public -> appears in ROOM_LIST and /rooms
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, isPrivate: false }));
+      const pubLobby = await qHost.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.isPrivate === false);
+      expect(pubLobby.isPrivate).toBe(false);
+
+      await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_LIST && m.rooms.some(r => r.roomCode === jHost.roomCode));
+
+      // 3. Host toggles room back to Private -> disappears from ROOM_LIST and /rooms
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, isPrivate: true }));
+      const privLobby = await qHost.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.isPrivate === true);
+      expect(privLobby.isPrivate).toBe(true);
+
+      await qGuest.waitFor(
+        m => m.type === SERVER_MSG.ROOM_LIST && !m.rooms.some(r => r.roomCode === jHost.roomCode)
+      );
+      const httpRoomsPrivate = await fetch(`${baseUrl}/rooms`).then(r => r.json());
+      expect(httpRoomsPrivate.rooms).toEqual([]);
+
+      // 3. Quick Play skips the Private room and creates a separate Public room
+      wsQuick.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'QuickSeeker' }));
+      const jQuick = await qQuick.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jQuick.roomCode).not.toBe(jHost.roomCode);
+      expect(jQuick.isHost).toBe(true);
+      expect(jQuick.lobby.isPrivate).toBe(false);
+      wsQuick.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      await qQuick.waitFor(m => m.type === SERVER_MSG.ROOM_CLOSED);
+
+      // 4. Guest CAN still join the Private room by entering its room code
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: jHost.roomCode, playerName: 'CodeFriend' }));
+      const jGuest = await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jGuest.roomCode).toBe(jHost.roomCode);
+      expect(jGuest.isHost).toBe(false);
+      expect(jGuest.lobby.isPrivate).toBe(true);
+
+      // 5. Non-host guest cannot toggle privacy
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, isPrivate: false }));
+      const guestErr = await qGuest.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(guestErr.message).toContain('host');
+
+      // 6. Host toggles room back to Public -> reappears in /rooms and ROOM_LIST
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, isPrivate: false }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.isPrivate === false);
+      const httpRoomsPublic = await fetch(`${baseUrl}/rooms`).then(r => r.json());
+      expect(httpRoomsPublic.rooms.map(r => r.roomCode)).toContain(jHost.roomCode);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      wsQuick.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('prevents host/player from re-joining their own active room via JOIN_ROOM or bouncing back via Quick Play', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    const wsDup = new WebSocket(wsUrl);
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+    const qDup = createMessageQueue(wsDup);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res)),
+        new Promise(res => (wsDup.onopen = res))
+      ]);
+
+      // 1. Host creates a room (and switches to Private)
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'HostPlayer' }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, isPrivate: true }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.isPrivate === true);
+
+      // 2. Host tries to JOIN_ROOM into their own room -> rejected
+      wsHost.send(JSON.stringify({
+        type: CLIENT_MSG.JOIN_ROOM,
+        roomCode: jHost.roomCode,
+        playerName: 'HostPlayer',
+        playerToken: jHost.playerToken
+      }));
+      const selfErr = await qHost.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(selfErr.message).toContain('already in this room');
+
+      // 3. Duplicated tab with active host token also cannot hijack/enter the active seat
+      wsDup.send(JSON.stringify({
+        type: CLIENT_MSG.JOIN_ROOM,
+        roomCode: jHost.roomCode,
+        playerName: 'HostPlayer',
+        playerToken: jHost.playerToken
+      }));
+      const dupErr = await qDup.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(dupErr.message).toContain('already in this room');
+
+      // 4. Switch room back to Public, Guest joins so room persists, then Host clicks Quick Play -> creates new room instead of re-entering own room
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.SET_ROOM_OPTIONS, isPrivate: false }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.isPrivate === false);
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: jHost.roomCode, playerName: 'GuestOne' }));
+      await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.QUICK_PLAY, playerName: 'HostPlayer' }));
+      const jNew = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jNew.roomCode).not.toBe(jHost.roomCode);
+      expect(jNew.isHost).toBe(true);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      wsDup.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('players (host and guests) can move to empty seats immediately, and cannot move to occupied seats', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res))
+      ]);
+
+      // 1. Host creates room (seat 1, avatar BARON) and Guest joins (seat 2, avatar COUNTESS)
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'SeatHost', avatarId: 'BARON' }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jHost.lobby.players[0].avatarId).toBe('BARON');
+
+      wsGuest.send(JSON.stringify({
+        type: CLIENT_MSG.JOIN_ROOM,
+        roomCode: jHost.roomCode,
+        playerName: 'SeatGuest',
+        avatarId: 'COUNTESS'
+      }));
+      const jGuest = await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jGuest.mySeatId).toBe(2);
+      expect(jGuest.lobby.players.find(p => p.seatId === 2)?.avatarId).toBe('COUNTESS');
+
+      // 2. Guest moves immediately to empty seat 4 -> avatarId stays COUNTESS
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.CHANGE_SEAT, seatId: 4 }));
+      const guestChanged = await qGuest.waitFor(m => m.type === SERVER_MSG.SEAT_CHANGED);
+      expect(guestChanged.mySeatId).toBe(4);
+      expect(guestChanged.isHost).toBe(false);
+      expect(guestChanged.lobby.players.find(p => p.seatId === 4)?.avatarId).toBe('COUNTESS');
+      await qHost.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.players.some(p => p.name === 'SeatGuest' && p.seatId === 4 && p.avatarId === 'COUNTESS')
+      );
+
+      // 3. Guest updates profile avatar in Settings while in lobby -> broadcasts to room
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.UPDATE_PROFILE, avatarId: '3' }));
+      await qHost.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.players.some(p => p.seatId === 4 && p.avatarId === '3')
+      );
+
+      // 4. Guest cannot move onto Host's occupied seat 1
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.CHANGE_SEAT, seatId: 1 }));
+      const takenErr = await qGuest.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(takenErr.message).toContain('occupied');
+
+      // 5. Host adds a bot at seat 5 -> Guest cannot move onto bot-occupied seat 5
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT, seatId: 5 }));
+      await qGuest.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.some(b => b.seatId === 5));
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.CHANGE_SEAT, seatId: 5 }));
+      const botTakenErr = await qGuest.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(botTakenErr.message).toContain('occupied');
+
+      // 6. Host moves from seat 1 to empty seat 3 while retaining host status and BARON avatar
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CHANGE_SEAT, seatId: 3 }));
+      const hostChanged = await qHost.waitFor(m => m.type === SERVER_MSG.SEAT_CHANGED);
+      expect(hostChanged.mySeatId).toBe(3);
+      expect(hostChanged.isHost).toBe(true);
+      expect(hostChanged.lobby.hostSeatId).toBe(3);
+      expect(hostChanged.lobby.players.find(p => p.seatId === 3)?.avatarId).toBe('BARON');
+
+      // 7. Start match -> seat IDs and avatarIds preserved in STATE_SYNC, and CHANGE_SEAT rejected mid-match
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      const syncGuest = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 3 && m.state.players[0].cards.length === 2,
+        6000
+      );
+      expect(syncGuest.mySeatId).toBe(4);
+      expect(syncGuest.state.players.map(p => p.id)).toEqual([3, 4, 5]);
+      expect(syncGuest.state.players.map(p => p.avatarId)).toEqual(['BARON', '3', '5']);
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.CHANGE_SEAT, seatId: 1 }));
+      const midMatchErr = await qGuest.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(midMatchErr.message).toContain('running');
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('chosen character avatarId stays fixed when moving seats, updates via UPDATE_PROFILE, and carries into match STATE_SYNC', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res))
+      ]);
+
+      // 1. Host creates with BARON avatar; Guest joins with COUNTESS avatar
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'BaronHost', avatarId: 'BARON' }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jHost.lobby.players[0].avatarId).toBe('BARON');
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: jHost.roomCode, playerName: 'CountessGuest', avatarId: 'COUNTESS' }));
+      const jGuest = await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(jGuest.lobby.players.find(p => p.seatId === 2)?.avatarId).toBe('COUNTESS');
+
+      // 2. Guest moves from seat 2 to seat 5 -> avatarId stays COUNTESS!
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.CHANGE_SEAT, seatId: 5 }));
+      const guestMoved = await qGuest.waitFor(m => m.type === SERVER_MSG.SEAT_CHANGED);
+      expect(guestMoved.mySeatId).toBe(5);
+      expect(guestMoved.lobby.players.find(p => p.seatId === 5)?.avatarId).toBe('COUNTESS');
+
+      // 3. Host moves from seat 1 to seat 3 -> avatarId stays BARON!
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CHANGE_SEAT, seatId: 3 }));
+      const hostMoved = await qHost.waitFor(m => m.type === SERVER_MSG.SEAT_CHANGED);
+      expect(hostMoved.mySeatId).toBe(3);
+      expect(hostMoved.lobby.players.find(p => p.seatId === 3)?.avatarId).toBe('BARON');
+
+      // 4. Guest changes character avatar in Settings -> UPDATE_PROFILE syncs to lobby
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.UPDATE_PROFILE, playerName: 'ShadowGuest', avatarId: 'SHADOW' }));
+      const updatedLobby = await qHost.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.players.some(p => p.seatId === 5 && p.avatarId === 'SHADOW')
+      );
+      expect(updatedLobby.players.find(p => p.seatId === 5)?.name).toBe('ShadowGuest');
+
+      // 5. Start match -> STATE_SYNC preserves chosen avatarIds and seat IDs
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      const sync = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 2 && m.state.players[0].cards.length === 2,
+        6000
+      );
+      expect(sync.state.players.find(p => p.id === 3)?.avatarId).toBe('BARON');
+      expect(sync.state.players.find(p => p.id === 5)?.avatarId).toBe('SHADOW');
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
 });

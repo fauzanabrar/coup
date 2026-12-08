@@ -5,7 +5,7 @@
  */
 
 import { applySpeedVars } from './config/settings.js';
-import { bindStaticUI, syncAudioButtons, syncTimerToggle, syncSpeedButtons } from './ui/modals.js';
+import { bindStaticUI, syncAudioButtons, syncTimerToggle, syncSpeedButtons, renderAvatarPicker } from './ui/modals.js';
 import { bindMainMenuUI, openMainMenu } from './ui/mainMenu.js';
 import { bindLobbyUI } from './ui/lobbyModal.js';
 import { startNewMatch } from './game/matchController.js';
@@ -18,6 +18,7 @@ window.addEventListener('load', () => {
   syncAudioButtons();
   syncTimerToggle();
   syncSpeedButtons();
+  renderAvatarPicker();
 
   const roomCode = new URLSearchParams(window.location.search).get('room') || '';
   openMainMenu(roomCode);

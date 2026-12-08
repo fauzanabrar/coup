@@ -9,8 +9,32 @@ export const SPEED_SCALE = {
   fast: 0.5
 };
 
+export const AVATAR_OPTIONS = [
+  { id: '1', label: 'Ace' },
+  { id: '2', label: 'Shinobi' },
+  { id: '3', label: 'Mei' },
+  { id: '4', label: 'Prof' },
+  { id: '5', label: 'Cap' },
+  { id: 'BARON', label: 'Baron' },
+  { id: 'SHADOW', label: 'Shadow' },
+  { id: 'MAGICIAN', label: 'Magician' },
+  { id: 'BANDITS', label: 'Bandits' },
+  { id: 'COUNTESS', label: 'Countess' }
+];
+
+export const AVATAR_IDS = AVATAR_OPTIONS.map(a => a.id);
+
+export function sanitizeAvatarId(value, fallback = '1') {
+  const normalized = String(value ?? '').trim();
+  if (AVATAR_IDS.includes(normalized)) return normalized;
+  const upper = normalized.toUpperCase();
+  if (AVATAR_IDS.includes(upper)) return upper;
+  return AVATAR_IDS.includes(String(fallback)) ? String(fallback) : '1';
+}
+
 export const DEFAULT_SETTINGS = {
   playerName: 'Player 064',
+  avatarId: '1',
   sfx: true,
   timerEnabled: true,
   animSpeed: 'normal' // 'normal' (Default = 1.5x), 'fast' (0.5x)
@@ -31,6 +55,8 @@ function sanitizeSetting(key, value, fallback = DEFAULT_SETTINGS[key]) {
       const clean = String(value ?? '').trim().slice(0, 14);
       return clean || fallback;
     }
+    case 'avatarId':
+      return sanitizeAvatarId(value, fallback);
     case 'sfx':
     case 'timerEnabled':
       return typeof value === 'boolean' ? value : fallback;

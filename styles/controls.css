@@ -257,6 +257,13 @@
 .react-btn:hover { filter: brightness(1.08); }
 .react-btn:active { filter: brightness(0.92); }
 
+.react-btn.menu-game-btn {
+  height: 36px;
+  font-size: 15px;
+  letter-spacing: 0.4px;
+  text-shadow: 0 1.5px 0 rgba(0, 0, 0, 0.65), 0 2px 5px rgba(0, 0, 0, 0.45);
+}
+
 .react-pass {
   background: linear-gradient(180deg, #4ade80 0%, #16a34a 100%);
   border: 1.5px solid #bbf7d0;

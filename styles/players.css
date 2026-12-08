@@ -93,6 +93,32 @@
   color: #94a3b8;
 }
 
+.lobby-tag-sit {
+  background: rgba(56, 189, 248, 0.92);
+  border: 1px solid #bae6fd;
+  color: #082f49;
+  cursor: pointer;
+}
+
+.lobby-seat-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  margin-top: 3px;
+}
+
+.lobby-seat-actions .lobby-seat-tag {
+  margin-top: 0;
+  padding: 1px 5px;
+  font-size: 8.5px;
+  cursor: pointer;
+}
+
+.lobby-seat-actions .lobby-seat-tag:hover {
+  filter: brightness(1.08);
+}
+
 .lobby-kick-btn {
   margin-top: 2px;
   padding: 1px 6px;
