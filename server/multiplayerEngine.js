@@ -39,6 +39,7 @@ export function sanitizeStateForViewer(roomState, viewerSeatId) {
       name: p.name,
       avatarId: p.avatarId || String(p.id),
       isHuman: p.isHuman,
+      isOut: Boolean(p.isOut),
       connected: p.connected,
       eliminated: p.eliminated,
       coins: p.coins,
@@ -60,6 +61,7 @@ function createRoomPlayers(seatRoster, botRosterOrFlag = []) {
     name: seat.name,
     avatarId: seat.avatarId || String(seat.seatId),
     isHuman: true,
+    isOut: false,
     connected: seat.connected,
     personality: 'human',
     coins: 0,
@@ -75,6 +77,7 @@ function createRoomPlayers(seatRoster, botRosterOrFlag = []) {
           name: bot.name || `Bot ${bot.seatId}`,
           avatarId: bot.avatarId || String(bot.seatId),
           isHuman: false,
+          isOut: false,
           connected: true,
           personality: bot.personality || AI_PERSONALITIES[botIdx % AI_PERSONALITIES.length],
           coins: 0,
@@ -92,6 +95,7 @@ function createRoomPlayers(seatRoster, botRosterOrFlag = []) {
           name: `Bot ${seatId}`,
           avatarId: String(seatId),
           isHuman: false,
+          isOut: false,
           connected: true,
           personality: AI_PERSONALITIES[botIdx % AI_PERSONALITIES.length],
           coins: 0,
@@ -132,6 +136,7 @@ export class MultiplayerMatch {
     this.cancelled = false;
     this.delayScale = typeof room.delayScale === 'number' ? room.delayScale : 1.0;
     this.pendingPrompts = new Map(); // seatId -> { kind, resolve, timeoutId, meta }
+    this.disconnectAutopilotTimers = new Map(); // seatId -> timeoutId
     this.lastBanner = null;
     this.lastSpotlight = { active: false };
   }
@@ -142,6 +147,10 @@ export class MultiplayerMatch {
 
   cancel() {
     this.cancelled = true;
+    for (const tid of this.disconnectAutopilotTimers.values()) {
+      clearTimeout(tid);
+    }
+    this.disconnectAutopilotTimers.clear();
     for (const pending of this.pendingPrompts.values()) {
       clearTimeout(pending.timeoutId);
       pending.reject?.(new Error('MATCH_CANCELLED'));
@@ -171,7 +180,16 @@ export class MultiplayerMatch {
     }
   }
 
+  clearDisconnectTimer(seatId) {
+    const tid = this.disconnectAutopilotTimers.get(seatId);
+    if (tid) {
+      clearTimeout(tid);
+      this.disconnectAutopilotTimers.delete(seatId);
+    }
+  }
+
   syncSeat(seatId) {
+    this.clearDisconnectTimer(seatId);
     this.io.sendToSeat(seatId, SERVER_MSG.STATE_SYNC, {
       state: sanitizeStateForViewer(this.state, seatId),
       mySeatId: seatId
@@ -223,14 +241,34 @@ export class MultiplayerMatch {
     this.syncAllSeats();
   }
 
-  handlePlayerLeft(seatId) {
+  resolvePromptWithAutopilot(seatId) {
     const pending = this.pendingPrompts.get(seatId);
-    if (pending) {
-      pending.finish(pending.fallbackFn());
-    }
+    if (!pending) return;
+    const value = pending.autopilotFn ? pending.autopilotFn() : pending.fallbackFn();
+    pending.finish(value);
   }
 
-  awaitSeatPrompt(seatId, kind, msgType, payload, timeoutMs, fallbackFn, validatorFn) {
+  handlePlayerDisconnected(seatId) {
+    if (!this.pendingPrompts.has(seatId)) return;
+    this.clearDisconnectTimer(seatId);
+
+    const tid = setTimeout(() => {
+      this.disconnectAutopilotTimers.delete(seatId);
+      if (this.cancelled) return;
+      const p = this.getPlayer(seatId);
+      if (p && (!p.connected || !p.isHuman)) {
+        this.resolvePromptWithAutopilot(seatId);
+      }
+    }, this.scaleMs(1500));
+    this.disconnectAutopilotTimers.set(seatId, tid);
+  }
+
+  handlePlayerLeft(seatId) {
+    this.clearDisconnectTimer(seatId);
+    this.resolvePromptWithAutopilot(seatId);
+  }
+
+  awaitSeatPrompt(seatId, kind, msgType, payload, timeoutMs, fallbackFn, validatorFn, autopilotFn = null) {
     return new Promise((resolve, reject) => {
       if (this.cancelled) {
         reject(new Error('MATCH_CANCELLED'));
@@ -243,6 +281,7 @@ export class MultiplayerMatch {
       const finish = value => {
         const current = this.pendingPrompts.get(seatId);
         if (!current || current.kind !== kind) return;
+        this.clearDisconnectTimer(seatId);
         clearTimeout(current.timeoutId);
         this.pendingPrompts.delete(seatId);
         this.io.sendToSeat(seatId, SERVER_MSG.CLEAR_PROMPT, {});
@@ -258,6 +297,7 @@ export class MultiplayerMatch {
         replayType: msgType,
         replayPayload,
         fallbackFn,
+        autopilotFn,
         validatorFn,
         finish,
         reject,
@@ -344,11 +384,14 @@ export class MultiplayerMatch {
   }
 
   async promptTurnAction(actor) {
-    if (!actor.isHuman) {
+    if (!actor.isHuman || !actor.connected) {
       this.emitFx('TIMER_RING', { playerId: actor.id, durationMs: 0 });
-      await this.delay(2150 + Math.random() * 650);
+      await this.delay(1900 + Math.random() * 500);
+      if (!actor.isHuman || !actor.connected) {
+        this.emitFx('STOP_TIMER');
+        return aiChooseAction(actor, this.state);
+      }
       this.emitFx('STOP_TIMER');
-      return aiChooseAction(actor, this.state);
     }
 
     return this.awaitSeatPrompt(
@@ -381,8 +424,25 @@ export class MultiplayerMatch {
           return { type, targetId };
         }
         return null;
-      }
+      },
+      () => aiChooseAction(actor, this.state)
     );
+  }
+
+  decideAiReaction(player, { isBlockWindow, claimedRole, canBlockRoles, target }) {
+    const isTarget = target && target.id === player.id;
+    if (isBlockWindow) {
+      const isFatal = Boolean(isTarget && canBlockRoles.includes('COUNTESS'));
+      const blockRole = aiDecideBlock(player, canBlockRoles, isFatal, this.state);
+      if (blockRole) return { decision: 'BLOCK', role: blockRole };
+    } else if (claimedRole) {
+      const isFatal = Boolean(isTarget && claimedRole === 'SHADOW');
+      const lastCardDanger = isFatal && getAliveCards(player).length === 1;
+      if (aiDecideChallenge(player, claimedRole, isTarget, lastCardDanger, this.state)) {
+        return { decision: 'CHALLENGE' };
+      }
+    }
+    return { decision: 'PASS' };
   }
 
   async runReactionWindow({
@@ -400,24 +460,13 @@ export class MultiplayerMatch {
 
     if (responders.length === 0) return { outcome: 'PASS' };
 
-    const humanResponders = responders.filter(p => p.isHuman);
-    const aiResponders = responders.filter(p => !p.isHuman);
+    const humanResponders = responders.filter(p => p.isHuman && p.connected !== false);
+    const aiResponders = responders.filter(p => !p.isHuman || p.connected === false);
 
-    const aiPlans = aiResponders.map(ai => {
-      const isTarget = target && target.id === ai.id;
-      if (isBlockWindow) {
-        const isFatal = Boolean(isTarget && canBlockRoles.includes('COUNTESS'));
-        const blockRole = aiDecideBlock(ai, canBlockRoles, isFatal, this.state);
-        if (blockRole) return { ai, decision: 'BLOCK', role: blockRole };
-      } else if (claimedRole) {
-        const isFatal = Boolean(isTarget && claimedRole === 'SHADOW');
-        const lastCardDanger = isFatal && getAliveCards(ai).length === 1;
-        if (aiDecideChallenge(ai, claimedRole, isTarget, lastCardDanger, this.state)) {
-          return { ai, decision: 'CHALLENGE' };
-        }
-      }
-      return { ai, decision: 'PASS' };
-    });
+    const aiPlans = aiResponders.map(ai => ({
+      ai,
+      ...this.decideAiReaction(ai, { isBlockWindow, claimedRole, canBlockRoles, target })
+    }));
 
     // If all responders are AI, stagger them like solo mode
     if (humanResponders.length === 0) {
@@ -525,7 +574,8 @@ export class MultiplayerMatch {
               return { decision: 'BLOCK', role: msg.role };
             }
             return null;
-          }
+          },
+          () => this.decideAiReaction(human, { isBlockWindow, claimedRole, canBlockRoles, target })
         )
           .then(choice => {
             if (settled) return;
@@ -655,7 +705,7 @@ export class MultiplayerMatch {
 
     let chosenIdx = aliveIndices[0];
 
-    if (victim.isHuman && aliveIndices.length > 1) {
+    if (victim.isHuman && victim.connected !== false && aliveIndices.length > 1) {
       this.setSpotlight({
         active: true,
         mode: 'TERMINATE_WAIT',
@@ -680,10 +730,11 @@ export class MultiplayerMatch {
         msg => {
           if (msg.type !== 'SACRIFICE_CHOICE') return null;
           return aliveIndices.includes(msg.cardIndex) ? msg.cardIndex : null;
-        }
+        },
+        () => aiChooseCardToLose(victim, aliveIndices)
       );
     } else {
-      if (!victim.isHuman && aliveIndices.length > 1) {
+      if ((!victim.isHuman || victim.connected === false) && aliveIndices.length > 1) {
         chosenIdx = aiChooseCardToLose(victim, aliveIndices);
       }
 
@@ -768,7 +819,7 @@ export class MultiplayerMatch {
     let keptRoles = [];
     let returnedRoles = [];
 
-    if (actor.isHuman) {
+    if (actor.isHuman && actor.connected !== false) {
       this.setBanner({
         icon: '✨',
         phase: 'EXCHANGE',
@@ -790,6 +841,15 @@ export class MultiplayerMatch {
             idx => Number.isInteger(idx) && idx >= 0 && idx < pool.length
           );
           return unique.length === keepCount ? unique : null;
+        },
+        () => {
+          const ranked = aiRankExchangePool(actor, pool);
+          const indices = [];
+          for (const role of ranked.slice(0, keepCount)) {
+            const idx = pool.findIndex((r, i) => r === role && !indices.includes(i));
+            if (idx !== -1) indices.push(idx);
+          }
+          return indices;
         }
       );
 

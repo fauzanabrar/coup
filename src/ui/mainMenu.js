@@ -209,6 +209,13 @@ export function openMainMenu(roomCodePrefill = '') {
   renderMainMenu();
   document.getElementById('main-menu-overlay').classList.add('active');
   mpClient.refreshRoomList({ silent: true });
+  if (!mpClient.roomCode) {
+    mpClient.checkRejoinAvailability().then(() => {
+      if (document.getElementById('main-menu-overlay')?.classList.contains('active')) {
+        renderMainMenu();
+      }
+    });
+  }
   if (roomCodePrefill) {
     openJoinCodeModal();
   }
@@ -223,10 +230,13 @@ export function renderMainMenu() {
   const panel = document.getElementById('main-menu-panel');
   if (!panel) return;
 
-  const savedSession = mpClient.getSession();
+  const rejoin = mpClient.rejoinInfo;
   const hasActiveMatch = state.players.length > 0 && !state.matchOver;
   const activeRoomCode = mpClient.roomCode;
-  const showReconnect = Boolean(savedSession?.roomCode && savedSession.roomCode !== activeRoomCode);
+  const showReconnect = Boolean(rejoin?.canRejoin && rejoin.roomCode !== activeRoomCode);
+  const rejoinSecsLeft = rejoin?.expiresAt
+    ? Math.max(0, Math.ceil((rejoin.expiresAt - Date.now()) / 1000))
+    : 0;
   const errorBanner = mpClient.errorMsg
     ? `<div class="bg-rose-950/75 border border-rose-500/70 text-rose-200 text-[11px] font-bold px-2.5 py-1.5 rounded-xl">${escapeHTML(mpClient.errorMsg)}</div>`
     : '';
@@ -256,9 +266,24 @@ export function renderMainMenu() {
       ` : ''}
 
       ${showReconnect ? `
-        <button id="btn-menu-reconnect" class="w-full py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-amber-200 font-bold text-[11px]">
-          🔄 Reconnect ${escapeHTML(savedSession.roomCode)}
-        </button>
+        <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/60">
+          <div class="min-w-0">
+            <div class="font-display font-bold text-xs text-amber-200 truncate">
+              ${rejoin.inMatch ? '⚡ Match in progress' : '🚪 Room waiting'} • ${escapeHTML(rejoin.roomCode)}
+            </div>
+            <div class="text-[10px] font-bold text-amber-100/75">
+              ${rejoin.inMatch && rejoinSecsLeft > 0 ? `Return within ~${rejoinSecsLeft}s before bot takeover` : 'Return to your previous seat'}
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button id="btn-menu-reconnect" class="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-display font-bold text-[11px]">
+              🔄 Rejoin
+            </button>
+            <button id="btn-menu-dismiss-rejoin" class="w-6 h-6 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 font-bold text-[10px]" title="Dismiss">
+              ✕
+            </button>
+          </div>
+        </div>
       ` : ''}
 
       <div>
@@ -361,6 +386,14 @@ export function renderMainMenu() {
       sfx.play('click');
       syncMenuPlayerName();
       await runMenuNetworkAction(() => mpClient.reconnectSavedSession());
+    };
+  }
+  const dismissRejoinBtn = document.getElementById('btn-menu-dismiss-rejoin');
+  if (dismissRejoinBtn) {
+    dismissRejoinBtn.onclick = () => {
+      sfx.play('click');
+      mpClient.clearSession();
+      renderMainMenu();
     };
   }
 

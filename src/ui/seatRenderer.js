@@ -45,6 +45,35 @@ function preserveActiveTimerRing() {
   wrap.appendChild(svg);
 }
 
+function getSeatStatusFlags(p, { isActive, isTargeted, showWinnerFace }) {
+  const isOut = state.mode === 'online' && Boolean(p.isOut);
+  const isDisconnected = state.mode === 'online' && !isOut && p.isHuman && p.connected === false;
+  const statusClass = p.eliminated
+    ? 'seat-eliminated'
+    : isOut
+      ? 'seat-out'
+      : isDisconnected
+        ? 'seat-disconnected'
+        : '';
+  return { isActive, isTargeted, showWinnerFace, isOut, isDisconnected, statusClass };
+}
+
+function renderAvatarWrapHTML(p, { extraClass = '', borderStyle = '', isActive, isTargeted, showWinnerFace, isOut, isDisconnected }) {
+  return `
+    <div class="avatar-wrap ${extraClass}" id="avatar-wrap-${p.id}"${borderStyle ? ` style="${borderStyle}"` : ''}>
+      <div class="seat-badge">${p.id}</div>
+      <div class="avatar-frame">${getPlayerAvatarSVG(p.avatarId || p.id)}</div>
+      ${isActive ? '<span class="turn-tag">TURN</span>' : ''}
+      ${isTargeted ? `<div class="crosshair-overlay">${getCrosshairSVG()}</div>` : ''}
+      ${!p.eliminated && !showWinnerFace && isOut ? '<div class="out-badge-overlay"><span class="out-badge-text">OUT</span></div>' : ''}
+      ${!p.eliminated && !showWinnerFace && isDisconnected ? '<div class="offline-badge-overlay"><span class="offline-badge-text">OFFLINE</span></div>' : ''}
+      ${p.eliminated ? '<div class="lose-badge-overlay"><span class="lose-badge-text">LOSE</span></div>' : ''}
+      ${(p.eliminated || showWinnerFace) && isOut ? '<span class="out-corner-tag">OUT</span>' : ''}
+      ${showWinnerFace ? '<div class="lose-badge-overlay"><span class="win-badge-avatar">WIN</span></div>' : ''}
+    </div>
+  `;
+}
+
 export function renderAllSeats(revealAllWinners = false) {
   const deckCount = state.deckCount !== null ? state.deckCount : state.deck.length;
   document.getElementById('deck-count').textContent = deckCount;
@@ -61,7 +90,7 @@ export function renderAllSeats(revealAllWinners = false) {
   const mySeatId = state.mySeatId || 1;
   const usedSlots = new Set([1]);
 
-  // Render opponent seats into rotated visual slots (2, 3, 4)
+  // Render opponent seats into rotated visual slots (2, 3, 4, 5)
   state.players
     .filter(p => p.id !== mySeatId)
     .forEach(p => {
@@ -71,14 +100,15 @@ export function renderAllSeats(revealAllWinners = false) {
       if (!seatEl) return;
 
       seatEl.style.display = '';
-      const isActive = !state.matchOver && state.players[state.turnIndex]?.id === p.id;
-      const isTargeted = state.targetMark && state.targetMark.playerId === p.id;
       const isSelectable = targetCtx && targetCtx.eligibleIds.includes(p.id);
       const isSelected = targetCtx && targetCtx.selectedId === p.id;
-      const showWinnerFace = revealAllWinners && state.winnerId === p.id;
-      const isDisconnected = state.mode === 'online' && p.isHuman && p.connected === false;
+      const flags = getSeatStatusFlags(p, {
+        isActive: !state.matchOver && state.players[state.turnIndex]?.id === p.id,
+        isTargeted: state.targetMark && state.targetMark.playerId === p.id,
+        showWinnerFace: revealAllWinners && state.winnerId === p.id
+      });
 
-      seatEl.className = `ai-seat ${p.eliminated ? 'seat-eliminated' : ''} ${isActive ? 'active-pulse' : ''} ${isSelectable ? 'selectable' : ''}`;
+      seatEl.className = `ai-seat ${flags.statusClass} ${flags.isActive ? 'active-pulse' : ''} ${isSelectable ? 'selectable' : ''}`;
 
       const avatarBorderStyle = isSelected
         ? 'box-shadow:0 0 0 3.5px #4ade80, 0 0 18px #4ade80;'
@@ -88,26 +118,23 @@ export function renderAllSeats(revealAllWinners = false) {
 
       const dotStyle = p.eliminated
         ? 'background:#64748b;box-shadow:none;'
-        : isDisconnected
-          ? 'background:#f59e0b;box-shadow:0 0 5px #f59e0b;'
-          : '';
+        : flags.isOut
+          ? 'background:#ef4444;box-shadow:0 0 5px #ef4444;'
+          : flags.isDisconnected
+            ? 'background:#f59e0b;box-shadow:0 0 5px #f59e0b;'
+            : '';
+
+      const displayName = `${flags.isOut ? '🤖 ' : ''}${escapeHTML(p.name)}`;
 
       seatEl.innerHTML = `
-        ${isTargeted ? `<div class="target-tag-anchor"><span class="target-tag">${escapeHTML(state.targetMark.label)}</span></div>` : ''}
+        ${flags.isTargeted ? `<div class="target-tag-anchor"><span class="target-tag">${escapeHTML(state.targetMark.label)}</span></div>` : ''}
         <div class="seat-name-row">
           <span class="online-dot" style="${dotStyle}"></span>
-          <span class="seat-name">${escapeHTML(p.name)}</span>
+          <span class="seat-name">${displayName}</span>
         </div>
-        <div class="avatar-wrap" id="avatar-wrap-${p.id}" style="${avatarBorderStyle}">
-          <div class="seat-badge">${p.id}</div>
-          <div class="avatar-frame">${getPlayerAvatarSVG(p.avatarId || p.id)}</div>
-          ${isActive ? '<span class="turn-tag">TURN</span>' : ''}
-          ${isTargeted ? `<div class="crosshair-overlay">${getCrosshairSVG()}</div>` : ''}
-          ${p.eliminated ? `<div class="lose-badge-overlay"><span class="lose-badge-text">LOSE</span></div>` : ''}
-          ${showWinnerFace ? `<div class="lose-badge-overlay"><span class="win-badge-avatar">WIN</span></div>` : ''}
-        </div>
+        ${renderAvatarWrapHTML(p, { borderStyle: avatarBorderStyle, ...flags })}
         <div class="ai-cards-row">
-          ${p.cards.map(c => renderMiniCardHTML(c, showWinnerFace)).join('')}
+          ${p.cards.map(c => renderMiniCardHTML(c, flags.showWinnerFace)).join('')}
         </div>
         <div class="coin-badge-row">
           ${getCoinSVG(12)}
@@ -135,22 +162,17 @@ export function renderAllSeats(revealAllWinners = false) {
   // Render Local Player (always bottom HUD)
   const localPlayer = getPlayer(mySeatId);
   if (localPlayer) {
-    const isActive = !state.matchOver && state.players[state.turnIndex]?.id === localPlayer.id;
-    const isTargeted = state.targetMark && state.targetMark.playerId === localPlayer.id;
-    const showWinnerFace = revealAllWinners && state.winnerId === localPlayer.id;
+    const flags = getSeatStatusFlags(localPlayer, {
+      isActive: !state.matchOver && state.players[state.turnIndex]?.id === localPlayer.id,
+      isTargeted: state.targetMark && state.targetMark.playerId === localPlayer.id,
+      showWinnerFace: revealAllWinners && state.winnerId === localPlayer.id
+    });
 
     const profileEl = document.getElementById('seat-1-profile');
-    profileEl.className = `human-profile-col ${localPlayer.eliminated ? 'seat-eliminated' : ''} ${isActive ? 'active-pulse' : ''}`;
+    profileEl.className = `human-profile-col ${flags.statusClass} ${flags.isActive ? 'active-pulse' : ''}`;
     profileEl.innerHTML = `
-      ${isTargeted ? `<div class="target-tag-anchor"><span class="target-tag">${escapeHTML(state.targetMark.label)}</span></div>` : ''}
-      <div class="avatar-wrap human-avatar-wrap" id="avatar-wrap-${localPlayer.id}">
-        <div class="seat-badge">${localPlayer.id}</div>
-        <div class="avatar-frame">${getPlayerAvatarSVG(localPlayer.avatarId || localPlayer.id)}</div>
-        ${isActive ? '<span class="turn-tag">TURN</span>' : ''}
-        ${isTargeted ? `<div class="crosshair-overlay">${getCrosshairSVG()}</div>` : ''}
-        ${localPlayer.eliminated ? `<div class="lose-badge-overlay"><span class="lose-badge-text">LOSE</span></div>` : ''}
-        ${showWinnerFace ? `<div class="lose-badge-overlay"><span class="win-badge-avatar">WIN</span></div>` : ''}
-      </div>
+      ${flags.isTargeted ? `<div class="target-tag-anchor"><span class="target-tag">${escapeHTML(state.targetMark.label)}</span></div>` : ''}
+      ${renderAvatarWrapHTML(localPlayer, { extraClass: 'human-avatar-wrap', ...flags })}
       <div class="seat-name-row mt-1">
         <span class="seat-name">${escapeHTML(localPlayer.name)}</span>
       </div>

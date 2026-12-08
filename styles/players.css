@@ -223,6 +223,16 @@
   border-color: #64748b;
 }
 
+.seat-disconnected .avatar-frame {
+  filter: grayscale(0.45) brightness(0.75);
+  border-color: #f59e0b;
+}
+
+.seat-out .avatar-frame {
+  filter: grayscale(0.7) brightness(0.62);
+  border-color: #ef4444;
+}
+
 .seat-badge {
   position: absolute;
   top: -5px;
@@ -697,13 +707,70 @@
   animation: winPop 0.75s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
 
-.lose-badge-overlay {
+.lose-badge-overlay,
+.out-badge-overlay,
+.offline-badge-overlay {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   z-index: 18;
+  pointer-events: none;
+}
+
+.out-badge-overlay,
+.offline-badge-overlay {
+  z-index: 17;
+}
+
+.out-badge-text {
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 800;
+  font-size: 11px;
+  line-height: 1;
+  letter-spacing: 0.7px;
+  color: #fff1f2;
+  background: linear-gradient(180deg, rgba(220, 38, 38, 0.94) 0%, rgba(153, 27, 27, 0.96) 100%);
+  border: 1.5px solid #fca5a5;
+  padding: 2px 6px;
+  border-radius: 999px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.75);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
+  transform: rotate(-8deg);
+}
+
+.offline-badge-text {
+  font-family: 'Fredoka', sans-serif;
+  font-weight: 800;
+  font-size: 8.5px;
+  line-height: 1;
+  letter-spacing: 0.4px;
+  color: #fef3c7;
+  background: rgba(120, 53, 15, 0.92);
+  border: 1.2px solid #fbbf24;
+  padding: 2px 5px;
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.7);
+}
+
+.out-corner-tag {
+  position: absolute;
+  bottom: -5px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 19;
+  font-family: 'Fredoka', sans-serif;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.5px;
+  background: #991b1b;
+  border: 1px solid #fca5a5;
+  color: #ffe4e6;
+  padding: 0 4px;
+  border-radius: 999px;
+  line-height: 1.3;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.6);
   pointer-events: none;
 }
 

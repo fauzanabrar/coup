@@ -10,7 +10,7 @@ import { MultiplayerMatch } from './multiplayerEngine.js';
 const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const AI_PERSONALITIES = ['bluffer', 'cautious', 'analytical'];
 const LOBBY_DISCONNECT_GRACE_MS = 15000;
-const MATCH_DISCONNECT_CLEANUP_MS = 120000;
+const MATCH_RECONNECT_GRACE_MS = 30000;
 
 const rooms = new Map(); // code -> room
 const clients = new Set(); // active WebSocket clients
@@ -54,8 +54,43 @@ function isRoomPublicLobby(room) {
 
 function ensureHostAssigned(room) {
   if (room.seats.length > 0 && !room.seats.some(s => s.seatId === room.hostSeatId)) {
-    room.hostSeatId = room.seats[0].seatId;
+    const onlineSeat = room.seats.find(s => s.connected);
+    room.hostSeatId = (onlineSeat || room.seats[0]).seatId;
   }
+}
+
+function clearSeatDisconnectTimer(seat) {
+  if (seat?.disconnectTimer) {
+    clearTimeout(seat.disconnectTimer);
+    seat.disconnectTimer = null;
+  }
+  if (seat) {
+    seat.graceExpiresAt = null;
+  }
+}
+
+function deleteRoomIfEmpty(room) {
+  if (room.seats.length > 0) return false;
+  if (room.match) room.match.cancel();
+  rooms.delete(room.code);
+  broadcastRoomList();
+  return true;
+}
+
+function markMatchPlayerOut(room, seatId, logText = null) {
+  if (!room?.match || room.match.state.matchOver) return;
+  const player = room.match.getPlayer(seatId);
+  if (player) {
+    player.isHuman = false;
+    player.isOut = true;
+    player.connected = false;
+    player.personality = player.personality === 'human'
+      ? AI_PERSONALITIES[player.id % AI_PERSONALITIES.length]
+      : player.personality;
+    if (logText) room.match.addLog(logText, 'info');
+  }
+  room.match.handlePlayerLeft(seatId);
+  room.match.syncAllSeats();
 }
 
 function requireRoomHost(ws, notHostMsg, notInLobbyMsg = null) {
@@ -206,7 +241,9 @@ function addHumanSeatToRoom(ws, room, seatId, playerName, avatarId = null) {
     avatarId: sanitizeAvatarId(avatarId, String(seatId)),
     token,
     ws,
-    connected: true
+    connected: true,
+    disconnectTimer: null,
+    graceExpiresAt: null
   };
   room.seats.push(seat);
   room.seats.sort((a, b) => a.seatId - b.seatId);
@@ -242,6 +279,8 @@ export function createRoom(ws, playerName, options = {}) {
     isPrivate: Boolean(options.isPrivate),
     createdAt: Date.now(),
     delayScale: typeof options.delayScale === 'number' ? options.delayScale : 1.0,
+    reconnectGraceMs: typeof options.reconnectGraceMs === 'number' ? options.reconnectGraceMs : MATCH_RECONNECT_GRACE_MS,
+    lobbyGraceMs: typeof options.lobbyGraceMs === 'number' ? options.lobbyGraceMs : LOBBY_DISCONNECT_GRACE_MS,
     fillWithBots: false,
     seats: [],
     bots: [],
@@ -316,13 +355,19 @@ function attachReconnectedSeat(ws, room, seat) {
   if (ws?.data?.roomCode && ws.data.roomCode !== room.code) {
     detachSocketFromCurrentRoom(ws);
   }
+  clearSeatDisconnectTimer(seat);
   seat.ws = ws;
   seat.connected = true;
   ws.data = { roomCode: room.code, seatId: seat.seatId, playerToken: seat.token };
 
   if (room.match) {
     const p = room.match.getPlayer(seat.seatId);
-    if (p) p.connected = true;
+    if (p) {
+      p.connected = true;
+      if (!room.match.state.matchOver) {
+        room.match.addLog(`🔄 ${seat.name} reconnected.`, 'info');
+      }
+    }
   }
 
   send(ws, SERVER_MSG.ROOM_JOINED, {
@@ -336,8 +381,30 @@ function attachReconnectedSeat(ws, room, seat) {
   broadcastRoomList();
 
   if (room.match) {
+    for (const other of room.seats) {
+      if (other.seatId !== seat.seatId && other.connected) {
+        room.match.syncSeat(other.seatId);
+      }
+    }
     room.match.syncSeat(seat.seatId);
   }
+}
+
+export function getSessionStatus(rawCode, token) {
+  const code = String(rawCode || '').trim().toUpperCase();
+  if (!code || !token) return { valid: false, canRejoin: false };
+  const room = rooms.get(code);
+  if (!room) return { valid: false, canRejoin: false };
+  const seat = room.seats.find(s => s.token === token);
+  if (!seat) return { valid: false, canRejoin: false };
+  return {
+    valid: true,
+    canRejoin: !seat.connected,
+    connected: Boolean(seat.connected),
+    inMatch: Boolean(room.match && !room.match.state.matchOver),
+    roomCode: room.code,
+    expiresAt: seat.graceExpiresAt || null
+  };
 }
 
 export function reconnectToRoom(ws, rawCode, token) {
@@ -349,7 +416,14 @@ export function reconnectToRoom(ws, rawCode, token) {
   }
   const seat = room.seats.find(s => s.token === token);
   if (!seat) {
-    send(ws, SERVER_MSG.ERROR, { message: 'Session expired. Please join with a name.' });
+    const message = room.match && !room.match.state.matchOver
+      ? 'Reconnect window expired (you are marked OUT for this match).'
+      : 'Session expired. Please join with a name.';
+    send(ws, SERVER_MSG.ERROR, { message });
+    return;
+  }
+  if (seat.connected && seat.ws && seat.ws !== ws) {
+    send(ws, SERVER_MSG.ERROR, { message: 'You are already active in this room.' });
     return;
   }
   attachReconnectedSeat(ws, room, seat);
@@ -545,6 +619,7 @@ export function kickPlayerFromRoom(ws, targetSeatId) {
   const targetSeat = room.seats.find(s => s.seatId === targetSeatId);
   if (!targetSeat) return;
 
+  clearSeatDisconnectTimer(targetSeat);
   room.seats = room.seats.filter(s => s.seatId !== targetSeatId);
   if (targetSeat.ws) {
     targetSeat.ws.data = { roomCode: null, seatId: null, playerToken: null };
@@ -602,30 +677,41 @@ export function leaveRoom(ws, silent = false) {
   const room = rooms.get(code);
   ws.data = { roomCode: null, seatId: null, playerToken: null };
   if (!room) return;
+  const leavingSeat = room.seats.find(s => s.ws === ws);
+  if (leavingSeat) clearSeatDisconnectTimer(leavingSeat);
   room.seats = room.seats.filter(s => s.ws !== ws);
   if (!silent) send(ws, SERVER_MSG.ROOM_CLOSED, { reason: 'Left room.' });
 
-  if (room.seats.length === 0) {
-    if (room.match) room.match.cancel();
-    rooms.delete(code);
-    broadcastRoomList();
-    return;
-  }
+  if (deleteRoomIfEmpty(room)) return;
 
   ensureHostAssigned(room);
 
-  // If a match is running and a human intentionally left, convert them to an AI bot and resolve active prompts
+  // If a match is running and a human intentionally left, mark them OUT and convert to AI bot
   if (room.match && leavingId) {
-    const player = room.match.getPlayer(leavingId);
-    if (player) {
-      player.isHuman = false;
-      player.personality = 'cautious';
-      player.connected = false;
-    }
-    room.match.handlePlayerLeft(leavingId);
+    const label = leavingSeat ? leavingSeat.name : `Player ${leavingId}`;
+    markMatchPlayerOut(room, leavingId, `🤖 ${label} left the match (OUT — AI Bot took over).`);
   }
 
   broadcastLobby(room);
+  broadcastRoomList();
+}
+
+function evictDisconnectedSeat(code, seatId, { requireLobby = false } = {}) {
+  const current = rooms.get(code);
+  if (!current) return;
+  const target = current.seats.find(s => s.seatId === seatId);
+  if (!target || target.connected) return;
+  if (requireLobby && current.match && !current.match.state.matchOver) return;
+
+  target.graceExpiresAt = null;
+  current.seats = current.seats.filter(s => s.seatId !== seatId);
+  if (deleteRoomIfEmpty(current)) return;
+
+  ensureHostAssigned(current);
+  if (current.match && !current.match.state.matchOver) {
+    markMatchPlayerOut(current, seatId, `🤖 ${target.name} is OUT (AI Bot took over).`);
+  }
+  broadcastLobby(current);
   broadcastRoomList();
 }
 
@@ -642,50 +728,43 @@ export function handleDisconnect(ws) {
   const seat = room.seats.find(s => s.seatId === seatId && s.ws === ws);
   if (!seat) return;
 
+  clearSeatDisconnectTimer(seat);
   seat.ws = null;
   seat.connected = false;
 
   if (room.match && !room.match.state.matchOver) {
-    const p = room.match.getPlayer(seatId);
-    if (p) p.connected = false;
-    broadcastLobby(room);
-    room.match.syncAllSeats();
+    const graceMs = typeof room.reconnectGraceMs === 'number' ? room.reconnectGraceMs : MATCH_RECONNECT_GRACE_MS;
+    seat.graceExpiresAt = Date.now() + graceMs;
 
-    // Clean up room if nobody is connected for 2 minutes
-    setTimeout(() => {
-      const current = rooms.get(code);
-      if (current && current.seats.every(s => !s.connected)) {
-        if (current.match) current.match.cancel();
-        rooms.delete(code);
-        broadcastRoomList();
-      }
-    }, MATCH_DISCONNECT_CLEANUP_MS);
+    const p = room.match.getPlayer(seatId);
+    if (p) {
+      p.connected = false;
+      room.match.addLog(`⚠️ ${seat.name} disconnected (${Math.max(1, Math.round(graceMs / 1000))}s to rejoin).`, 'info');
+      room.match.handlePlayerDisconnected(seatId);
+      room.match.syncAllSeats();
+    }
+    broadcastLobby(room);
+
+    seat.disconnectTimer = setTimeout(() => {
+      seat.disconnectTimer = null;
+      evictDisconnectedSeat(code, seatId);
+    }, graceMs);
   } else {
+    const lobbyGraceMs = typeof room.lobbyGraceMs === 'number' ? room.lobbyGraceMs : LOBBY_DISCONNECT_GRACE_MS;
+    seat.graceExpiresAt = Date.now() + lobbyGraceMs;
     broadcastLobby(room);
     broadcastRoomList();
 
-    // In lobby before match starts: remove disconnected player after brief grace period
-    setTimeout(() => {
-      const current = rooms.get(code);
-      if (!current) return;
-      const target = current.seats.find(s => s.seatId === seatId);
-      if (target && !target.connected && (!current.match || current.match.state.matchOver)) {
-        current.seats = current.seats.filter(s => s.seatId !== seatId);
-        if (current.seats.length === 0) {
-          rooms.delete(code);
-          broadcastRoomList();
-          return;
-        }
-        ensureHostAssigned(current);
-        broadcastLobby(current);
-        broadcastRoomList();
-      }
-    }, LOBBY_DISCONNECT_GRACE_MS);
+    seat.disconnectTimer = setTimeout(() => {
+      seat.disconnectTimer = null;
+      evictDisconnectedSeat(code, seatId, { requireLobby: true });
+    }, lobbyGraceMs);
   }
 }
 
 export function clearAllRooms() {
   for (const room of rooms.values()) {
+    for (const s of room.seats) clearSeatDisconnectTimer(s);
     if (room.match) room.match.cancel();
   }
   rooms.clear();

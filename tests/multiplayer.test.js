@@ -1003,3 +1003,248 @@ describe('Open Room List & Quick Play', () => {
     }
   }, 15000);
 });
+
+describe('Disconnect Grace Period, Offline Autopilot & OUT Bot Takeover', () => {
+  test('uses fast AI autopilot on disconnect and lets player rejoin via /session within grace period', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2, reconnectGraceMs: 4000 });
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    let wsHostRejoin = null;
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res))
+      ]);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'GraceHost' }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: jHost.roomCode, playerName: 'GraceGuest' }));
+      await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      // While Host is connected, /session reports canRejoin=false (prevents duplicate tab hijack)
+      const activeSess = await fetch(
+        `${baseUrl}/session?roomCode=${jHost.roomCode}&token=${encodeURIComponent(jHost.playerToken)}`
+      ).then(r => r.json());
+      expect(activeSess.valid).toBe(true);
+      expect(activeSess.connected).toBe(true);
+      expect(activeSess.canRejoin).toBe(false);
+
+      // Start match -> wait until Host gets TURN prompt
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.PROMPT_TURN_ACTION, 6000);
+
+      // Host closes browser on their own turn
+      wsHost.close();
+
+      // Guest quickly sees Host offline (connected=false, isOut=false)
+      const offlineSync = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.some(p => p.id === 1 && p.connected === false && p.isOut === false),
+        4000
+      );
+      expect(offlineSync.state.players.find(p => p.id === 1)?.isHuman).toBe(true);
+
+      // /session now reports canRejoin=true & inMatch=true
+      const rejoinSess = await fetch(
+        `${baseUrl}/session?roomCode=${jHost.roomCode}&token=${encodeURIComponent(jHost.playerToken)}`
+      ).then(r => r.json());
+      expect(rejoinSess.valid).toBe(true);
+      expect(rejoinSess.canRejoin).toBe(true);
+      expect(rejoinSess.inMatch).toBe(true);
+
+      // Autopilot resolves Host's turn swiftly (< 2s) and advances play without stalling for 22s!
+      await qGuest.waitFor(
+        m => m.type === SERVER_MSG.PROMPT_TURN_ACTION || m.type === SERVER_MSG.PROMPT_REACTION,
+        3500
+      );
+
+      // Host reopens browser and reconnects within grace period
+      wsHostRejoin = new WebSocket(wsUrl);
+      const qHostRejoin = createMessageQueue(wsHostRejoin);
+      await new Promise(res => (wsHostRejoin.onopen = res));
+      wsHostRejoin.send(JSON.stringify({
+        type: CLIENT_MSG.RECONNECT,
+        roomCode: jHost.roomCode,
+        playerToken: jHost.playerToken
+      }));
+
+      const rejoined = await qHostRejoin.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+      expect(rejoined.mySeatId).toBe(1);
+      expect(rejoined.isHost).toBe(true);
+
+      const onlineAgain = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.some(p => p.id === 1 && p.connected === true && p.isOut === false),
+        4000
+      );
+      expect(onlineAgain.state.players.find(p => p.id === 1)?.connected).toBe(true);
+
+      wsHostRejoin.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      if (wsHostRejoin) wsHostRejoin.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('marks player OUT (Bot takeover) and migrates Host after grace period expiry', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2, reconnectGraceMs: 250 });
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    let wsLate = null;
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res))
+      ]);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'OutHost' }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: jHost.roomCode, playerName: 'StayGuest' }));
+      await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.PROMPT_TURN_ACTION, 6000);
+
+      // Host disconnects and does NOT return within 250ms grace window
+      wsHost.close();
+
+      const outSync = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.some(p => p.id === 1 && p.isOut === true && p.isHuman === false),
+        4000
+      );
+      expect(outSync.state.players.find(p => p.id === 1)?.connected).toBe(false);
+
+      // Host role migrated to StayGuest (seat 2)
+      const hostMigratedLobby = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.hostSeatId === 2 && m.players.length === 1,
+        4000
+      );
+      expect(hostMigratedLobby.players[0].seatId).toBe(2);
+
+      // Expired /session is no longer valid & late RECONNECT gets clear error
+      const expiredSess = await fetch(
+        `${baseUrl}/session?roomCode=${jHost.roomCode}&token=${encodeURIComponent(jHost.playerToken)}`
+      ).then(r => r.json());
+      expect(expiredSess.valid).toBe(false);
+      expect(expiredSess.canRejoin).toBe(false);
+
+      wsLate = new WebSocket(wsUrl);
+      const qLate = createMessageQueue(wsLate);
+      await new Promise(res => (wsLate.onopen = res));
+      wsLate.send(JSON.stringify({
+        type: CLIENT_MSG.RECONNECT,
+        roomCode: jHost.roomCode,
+        playerToken: jHost.playerToken
+      }));
+      const lateErr = await qLate.waitFor(m => m.type === SERVER_MSG.ERROR);
+      expect(lateErr.message).toContain('OUT');
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      if (wsLate) wsLate.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('cancels room cleanly when sole human disconnects and grace period expires', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2, reconnectGraceMs: 200 });
+    const baseUrl = `http://127.0.0.1:${server.port}`;
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const ws = new WebSocket(wsUrl);
+    const q = createMessageQueue(ws);
+
+    try {
+      await new Promise(res => (ws.onopen = res));
+      ws.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'SoloHuman' }));
+      const joined = await q.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      ws.send(JSON.stringify({ type: CLIENT_MSG.ADD_BOT }));
+      await q.waitFor(m => m.type === SERVER_MSG.LOBBY_UPDATE && m.bots.length === 1);
+
+      ws.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      await q.waitFor(m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.length === 2, 5000);
+
+      // Sole human disconnects; grace period holds room momentarily, then cleans it up
+      ws.close();
+      await new Promise(res => setTimeout(res, 60));
+      const midHealth = await fetch(`${baseUrl}/health`).then(r => r.json());
+      expect(midHealth.rooms).toBe(1);
+
+      await new Promise(res => setTimeout(res, 250));
+      const afterHealth = await fetch(`${baseUrl}/health`).then(r => r.json());
+      expect(afterHealth.rooms).toBe(0);
+    } finally {
+      ws.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+
+  test('intentional LEAVE_ROOM mid-match marks leaver OUT immediately and migrates Host', async () => {
+    clearAllRooms();
+    const server = createCoupServer(0, { matchDelayScale: 0.2 });
+    const wsUrl = `ws://127.0.0.1:${server.port}/ws`;
+    const wsHost = new WebSocket(wsUrl);
+    const wsGuest = new WebSocket(wsUrl);
+    const qHost = createMessageQueue(wsHost);
+    const qGuest = createMessageQueue(wsGuest);
+
+    try {
+      await Promise.all([
+        new Promise(res => (wsHost.onopen = res)),
+        new Promise(res => (wsGuest.onopen = res))
+      ]);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.CREATE_ROOM, playerName: 'QuittingHost' }));
+      const jHost = await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.JOIN_ROOM, roomCode: jHost.roomCode, playerName: 'RemainingGuest' }));
+      await qGuest.waitFor(m => m.type === SERVER_MSG.ROOM_JOINED);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.START_MATCH }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.PROMPT_TURN_ACTION, 6000);
+
+      wsHost.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+      await qHost.waitFor(m => m.type === SERVER_MSG.ROOM_CLOSED);
+
+      const outSync = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.STATE_SYNC && m.state.players.some(p => p.id === 1 && p.isOut === true && p.isHuman === false),
+        4000
+      );
+      expect(outSync.state.players.find(p => p.id === 1)?.connected).toBe(false);
+
+      const lobbyUpdate = await qGuest.waitFor(
+        m => m.type === SERVER_MSG.LOBBY_UPDATE && m.hostSeatId === 2 && m.players.length === 1,
+        4000
+      );
+      expect(lobbyUpdate.hostSeatId).toBe(2);
+
+      wsGuest.send(JSON.stringify({ type: CLIENT_MSG.LEAVE_ROOM }));
+    } finally {
+      wsHost.close();
+      wsGuest.close();
+      clearAllRooms();
+      server.stop(true);
+    }
+  }, 15000);
+});

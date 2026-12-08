@@ -41,6 +41,8 @@ import {
 import { openMatchSummaryModal, renderLogList } from '../ui/modals.js';
 
 const STORAGE_KEY = 'coup_multiplayer_session';
+const TAB_STORAGE_KEY = 'coup_tab_multiplayer_session';
+const SESSION_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 
 class MultiplayerClient {
   constructor() {
@@ -52,6 +54,10 @@ class MultiplayerClient {
     this.roomCode = null;
     this.playerToken = null;
     this.lobby = null;
+    this.rejoinInfo = null;
+    this.reconnectTimerId = null;
+    this.reconnectAttempt = 0;
+    this.reconnectWaiter = null;
     this.roomList = [];
     this.roomListLoaded = false;
     this.errorMsg = '';
@@ -63,24 +69,53 @@ class MultiplayerClient {
     this.onSwitchToSolo = null;
   }
 
-  getSession() {
+  getTabSession() {
     try {
-      const raw = sessionStorage.getItem(STORAGE_KEY);
+      const raw = sessionStorage.getItem(TAB_STORAGE_KEY);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
     }
   }
 
-  saveSession(roomCode, playerToken) {
+  getSession() {
+    const tabSession = this.getTabSession();
+    if (tabSession?.roomCode && tabSession?.playerToken) {
+      return tabSession;
+    }
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ roomCode, playerToken }));
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (!parsed?.roomCode || !parsed?.playerToken) return null;
+      if (parsed.savedAt && Date.now() - parsed.savedAt > SESSION_MAX_AGE_MS) {
+        localStorage.removeItem(STORAGE_KEY);
+        return null;
+      }
+      return parsed;
+    } catch {
+      return null;
+    }
+  }
+
+  saveSession(roomCode, playerToken) {
+    const payload = JSON.stringify({ roomCode, playerToken, savedAt: Date.now() });
+    try {
+      sessionStorage.setItem(TAB_STORAGE_KEY, payload);
     } catch (_) {}
+    try {
+      localStorage.setItem(STORAGE_KEY, payload);
+    } catch (_) {}
+    this.rejoinInfo = null;
   }
 
   clearSession() {
+    this.rejoinInfo = null;
     try {
-      sessionStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(TAB_STORAGE_KEY);
+    } catch (_) {}
+    try {
+      localStorage.removeItem(STORAGE_KEY);
     } catch (_) {}
   }
 
@@ -142,6 +177,9 @@ class MultiplayerClient {
         if (!settled) {
           settled = true;
           reject(new Error('WS_CLOSED'));
+        }
+        if (this.roomCode && this.playerToken) {
+          this.scheduleAutoReconnect();
         }
       };
     });
@@ -209,16 +247,130 @@ class MultiplayerClient {
   async joinRoom(roomCode, playerName, avatarId = settings.avatarId) {
     this.errorMsg = '';
     await this.connect();
-    const saved = this.getSession();
-    const token = saved && saved.roomCode === roomCode.toUpperCase() ? saved.playerToken : null;
+    const tabSaved = this.getTabSession();
+    const token = tabSaved && tabSaved.roomCode === roomCode.toUpperCase() ? tabSaved.playerToken : null;
     this.send(CLIENT_MSG.JOIN_ROOM, { roomCode, playerName, playerToken: token, avatarId });
   }
 
-  async reconnectSavedSession() {
+  async checkRejoinAvailability() {
+    if (this.roomCode) {
+      this.rejoinInfo = null;
+      return null;
+    }
     const saved = this.getSession();
-    if (!saved?.roomCode || !saved?.playerToken) return;
-    await this.connect();
+    if (!saved?.roomCode || !saved?.playerToken) {
+      this.rejoinInfo = null;
+      return null;
+    }
+    try {
+      const res = await fetch(
+        `/session?roomCode=${encodeURIComponent(saved.roomCode)}&token=${encodeURIComponent(saved.playerToken)}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return null;
+      const info = await res.json();
+      if (!info?.valid) {
+        this.clearSession();
+        return null;
+      }
+      if (!info.canRejoin) {
+        this.rejoinInfo = null;
+        return info;
+      }
+      this.rejoinInfo = { ...info, roomCode: saved.roomCode, playerToken: saved.playerToken };
+      return this.rejoinInfo;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async reconnectSavedSession({ silent = false } = {}) {
+    const saved = this.getSession();
+    if (!saved?.roomCode || !saved?.playerToken) return false;
+    await this.connect({ silent });
     this.send(CLIENT_MSG.RECONNECT, { roomCode: saved.roomCode, playerToken: saved.playerToken });
+    return true;
+  }
+
+  stopReconnectLoop() {
+    if (this.reconnectTimerId) {
+      clearTimeout(this.reconnectTimerId);
+      this.reconnectTimerId = null;
+    }
+  }
+
+  resolveReconnectWaiter(success) {
+    if (this.reconnectWaiter) {
+      const done = this.reconnectWaiter;
+      this.reconnectWaiter = null;
+      done(Boolean(success));
+    }
+  }
+
+  waitForReconnectResult(timeoutMs = 4000) {
+    return new Promise(resolve => {
+      const tid = setTimeout(() => {
+        if (this.reconnectWaiter) {
+          this.reconnectWaiter = null;
+          resolve(false);
+        }
+      }, timeoutMs);
+      this.reconnectWaiter = ok => {
+        clearTimeout(tid);
+        resolve(ok);
+      };
+    });
+  }
+
+  scheduleAutoReconnect() {
+    if (this.reconnectTimerId || this.connected || !this.roomCode || !this.playerToken) return;
+    if (this.reconnectAttempt >= 12) {
+      if (!this.showingBoardLobby && state.mode === 'online') {
+        renderBottomTrayWaiting('Connection lost. Open Home to retry.');
+      }
+      return;
+    }
+
+    if (!this.showingBoardLobby && state.mode === 'online') {
+      renderBottomTrayWaiting('Connection lost. Reconnecting...');
+    }
+    const waitMs = Math.min(4000, 800 + this.reconnectAttempt * 600);
+    this.reconnectAttempt += 1;
+
+    this.reconnectTimerId = setTimeout(async () => {
+      this.reconnectTimerId = null;
+      if (!this.roomCode || !this.playerToken || this.connected) return;
+      try {
+        await this.connect({ silent: true });
+        if (this.roomCode && this.playerToken) {
+          this.send(CLIENT_MSG.RECONNECT, { roomCode: this.roomCode, playerToken: this.playerToken });
+        }
+      } catch (_) {
+        this.scheduleAutoReconnect();
+      }
+    }, waitMs);
+  }
+
+  async restoreSessionOnLoad() {
+    const info = await this.checkRejoinAvailability();
+    if (!info?.canRejoin) {
+      this.notifyLobby();
+      return false;
+    }
+
+    renderBottomTrayWaiting(`Rejoining ${info.roomCode}...`);
+    const resultPromise = this.waitForReconnectResult(4000);
+    try {
+      const sent = await this.reconnectSavedSession({ silent: true });
+      if (!sent) {
+        this.resolveReconnectWaiter(false);
+        return false;
+      }
+      return await resultPromise;
+    } catch (_) {
+      this.resolveReconnectWaiter(false);
+      return false;
+    }
   }
 
   setRoomPrivacy(isPrivate) {
@@ -251,8 +403,15 @@ class MultiplayerClient {
     this.send(CLIENT_MSG.START_MATCH);
   }
 
-  leaveRoom(silentSwitch = false) {
-    this.send(CLIENT_MSG.LEAVE_ROOM);
+  closeActiveOverlays() {
+    ['spotlight-overlay', 'summary-overlay', 'lobby-overlay', 'join-code-overlay', 'main-menu-overlay'].forEach(id => {
+      document.getElementById(id)?.classList.remove('active');
+    });
+  }
+
+  resetRoomState({ bumpMatchId = false } = {}) {
+    this.stopReconnectLoop();
+    this.reconnectAttempt = 0;
     this.roomCode = null;
     this.playerToken = null;
     this.lobby = null;
@@ -261,13 +420,20 @@ class MultiplayerClient {
     state.mode = 'solo';
     state.roomCode = null;
     state.players = [];
-    state.matchId += 1;
+    if (bumpMatchId) state.matchId += 1;
     stopTimer();
     clearTurnArrow();
     closeTargetSelection();
     const centerHub = document.getElementById('center-hub');
     if (centerHub) centerHub.style.display = '';
-    document.getElementById('lobby-center-card')?.classList.add('hidden');
+    const centerCard = document.getElementById('lobby-center-card');
+    if (centerCard) centerCard.classList.add('hidden');
+  }
+
+  leaveRoom(silentSwitch = false) {
+    this.resolveReconnectWaiter(false);
+    this.send(CLIENT_MSG.LEAVE_ROOM);
+    this.resetRoomState({ bumpMatchId: true });
     this.notifyLobby();
     if (!silentSwitch && this.onSwitchToSolo) this.onSwitchToSolo();
   }
@@ -314,11 +480,7 @@ class MultiplayerClient {
     const fxLayer = document.getElementById('fx-layer');
     if (fxLayer) fxLayer.innerHTML = '';
 
-    document.getElementById('spotlight-overlay')?.classList.remove('active');
-    document.getElementById('summary-overlay')?.classList.remove('active');
-    document.getElementById('lobby-overlay')?.classList.remove('active');
-    document.getElementById('join-code-overlay')?.classList.remove('active');
-    document.getElementById('main-menu-overlay')?.classList.remove('active');
+    this.closeActiveOverlays();
 
     uiFlow.onSendEmote = emote => this.send(CLIENT_MSG.SEND_EMOTE, { emote });
     uiFlow.onSendChat = msg => this.send(CLIENT_MSG.SEND_CHAT, { msg });
@@ -338,11 +500,7 @@ class MultiplayerClient {
     stopTimer();
     clearTurnArrow();
     closeTargetSelection();
-    document.getElementById('spotlight-overlay').classList.remove('active');
-    document.getElementById('summary-overlay').classList.remove('active');
-    document.getElementById('lobby-overlay').classList.remove('active');
-    document.getElementById('join-code-overlay')?.classList.remove('active');
-    document.getElementById('main-menu-overlay')?.classList.remove('active');
+    this.closeActiveOverlays();
     const centerHub = document.getElementById('center-hub');
     if (centerHub) centerHub.style.display = '';
     const centerCard = document.getElementById('lobby-center-card');
@@ -367,12 +525,22 @@ class MultiplayerClient {
         this.notifyRoomList();
         break;
 
-      case SERVER_MSG.ERROR:
+      case SERVER_MSG.ERROR: {
         this.errorMsg = msg.message || 'Server error';
+        const isExpiredSession = /session expired|no longer exists|reconnect window expired/i.test(this.errorMsg);
+        if (isExpiredSession) {
+          const hadRoom = Boolean(this.roomCode);
+          this.resetRoomState();
+          if (hadRoom && uiFlow.onOpenMenu) uiFlow.onOpenMenu();
+        }
+        this.resolveReconnectWaiter(false);
         this.notifyLobby();
         break;
+      }
 
       case SERVER_MSG.ROOM_JOINED:
+        this.stopReconnectLoop();
+        this.reconnectAttempt = 0;
         this.roomCode = msg.roomCode;
         this.mySeatId = msg.mySeatId;
         this.playerToken = msg.playerToken;
@@ -383,10 +551,9 @@ class MultiplayerClient {
           this.openBoardLobby();
         } else {
           this.showingBoardLobby = false;
-          document.getElementById('lobby-overlay')?.classList.remove('active');
-          document.getElementById('join-code-overlay')?.classList.remove('active');
-          document.getElementById('main-menu-overlay')?.classList.remove('active');
+          this.closeActiveOverlays();
         }
+        this.resolveReconnectWaiter(true);
         this.notifyLobby();
         break;
 
@@ -412,29 +579,19 @@ class MultiplayerClient {
         break;
 
       case SERVER_MSG.ROOM_CLOSED:
+        this.resolveReconnectWaiter(false);
         if (msg.reason === 'Left room.' && !this.roomCode) {
+          this.stopReconnectLoop();
+          this.reconnectAttempt = 0;
           break;
         }
-        this.roomCode = null;
-        this.playerToken = null;
-        this.lobby = null;
-        this.showingBoardLobby = false;
-        this.clearSession();
+        this.resetRoomState();
         if (msg.reason && msg.reason !== 'Left room.') {
           this.errorMsg = msg.reason;
         }
-        state.mode = 'solo';
-        state.roomCode = null;
-        state.players = [];
-        stopTimer();
-        clearTurnArrow();
-        closeTargetSelection();
-        const ch = document.getElementById('center-hub');
-        if (ch) ch.style.display = '';
-        document.getElementById('lobby-center-card')?.classList.add('hidden');
         this.notifyLobby();
         if (uiFlow.onOpenMenu && msg.reason && msg.reason !== 'Left room.') {
-          document.getElementById('lobby-overlay').classList.remove('active');
+          document.getElementById('lobby-overlay')?.classList.remove('active');
           uiFlow.onOpenMenu();
         }
         break;

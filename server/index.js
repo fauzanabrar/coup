@@ -13,6 +13,7 @@ import {
   createRoom,
   quickPlay,
   joinRoom,
+  getSessionStatus,
   reconnectToRoom,
   changeSeatInRoom,
   updatePlayerProfile,
@@ -107,6 +108,15 @@ export function createCoupServer(port = PORT, options = {}) {
         );
       }
 
+      if (url.pathname === '/session') {
+        const roomCode = url.searchParams.get('roomCode') || '';
+        const token = url.searchParams.get('token') || '';
+        return Response.json(
+          getSessionStatus(roomCode, token),
+          { headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+
       if (url.pathname === '/ws') {
         const upgraded = server.upgrade(req, {
           data: { roomCode: null, seatId: null, playerToken: null }
@@ -151,6 +161,8 @@ export function createCoupServer(port = PORT, options = {}) {
             case CLIENT_MSG.CREATE_ROOM:
               createRoom(ws, msg.playerName, {
                 delayScale: options.matchDelayScale,
+                reconnectGraceMs: options.reconnectGraceMs,
+                lobbyGraceMs: options.lobbyGraceMs,
                 isPrivate: Boolean(msg.isPrivate),
                 avatarId: msg.avatarId
               });
@@ -158,6 +170,8 @@ export function createCoupServer(port = PORT, options = {}) {
             case CLIENT_MSG.QUICK_PLAY:
               quickPlay(ws, msg.playerName, {
                 delayScale: options.matchDelayScale,
+                reconnectGraceMs: options.reconnectGraceMs,
+                lobbyGraceMs: options.lobbyGraceMs,
                 avatarId: msg.avatarId
               });
               break;
