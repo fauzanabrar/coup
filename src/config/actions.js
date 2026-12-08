@@ -10,7 +10,7 @@ export const ACTION_HINTS = {
   INCOME: 'Income +1 • Safe',
   FOREIGN_AID: 'Aid +2 • Baron blocks',
   TAX: 'Tax +3 • Claims Baron',
-  RAID: 'RAID -7 • Unblockable (Must at 10+ 🪙)'
+  RAID: 'RAID -7 • Unblockable (Mandatory at 10+ 🪙)'
 };
 
 export const ACTION_LABELS = {

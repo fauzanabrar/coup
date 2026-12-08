@@ -13,7 +13,7 @@ export const ROLES = {
     blockName: 'Blocks Foreign Aid',
     shortEffect: 'Tax +3 • Blk Aid',
     targetText: 'Treasury',
-    desc: 'Take 3 coins from the treasury. Can block any player from taking Foreign Aid.'
+    desc: 'Take 3 coins from the treasury. Also blocks any player from taking Foreign Aid.'
   },
   SHADOW: {
     id: 'SHADOW',
@@ -24,7 +24,7 @@ export const ROLES = {
     blockName: 'No Block',
     shortEffect: 'Kill -3 • No Block',
     targetText: 'Target player',
-    desc: 'Pay 3 coins to assassinate a target player, forcing them to lose 1 card. Refunded if challenged & caught bluffing; lost if blocked.'
+    desc: 'Pay 3 coins to force a target player to lose 1 card. Refunded if caught bluffing; stays spent if blocked.'
   },
   MAGICIAN: {
     id: 'MAGICIAN',
@@ -35,7 +35,7 @@ export const ROLES = {
     blockName: 'Blocks Steal',
     shortEffect: 'Swap 2 • Blk Steal',
     targetText: 'Center deck',
-    desc: 'Draw 2 cards from the deck, choose which to keep, and return 2 to the deck. Blocks Steal.'
+    desc: 'Draw 2 cards from the deck, choose which to keep, and return 2 to the deck. Blocks Steal attempts against you.'
   },
   BANDITS: {
     id: 'BANDITS',
@@ -46,7 +46,7 @@ export const ROLES = {
     blockName: 'Blocks Steal',
     shortEffect: 'Steal +2 • Blk Steal',
     targetText: 'Target player',
-    desc: 'Steal up to 2 coins from another player. Can also block another player from stealing from you.'
+    desc: 'Steal up to 2 coins from another player. Can also block Steal attempts against you.'
   },
   COUNTESS: {
     id: 'COUNTESS',
@@ -57,7 +57,7 @@ export const ROLES = {
     blockName: 'Blocks Assassinate',
     shortEffect: 'Defense • Blk Kill',
     targetText: 'Self defense',
-    desc: 'Regal protector. Has no turn action, but blocks any Assassinate attempt against you.'
+    desc: 'Protective royal. Has no turn action, but blocks any Assassinate attempt against you.'
   }
 };
 

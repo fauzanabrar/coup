@@ -94,27 +94,109 @@ export function renderAvatarPicker() {
 
 export function renderRulesModal() {
   document.getElementById('rules-body').innerHTML = `
-    <div class="bg-slate-900/70 p-2.5 rounded-xl border border-amber-500/30 space-y-1">
-      <div class="font-display text-xs font-bold text-amber-300">Rules (2–5 Players)</div>
-      <p>• <strong>Start:</strong> 2 cards &amp; 2 coins (1st player starts with 1 coin in 2P). Last survivor wins.</p>
-      <p>• <strong>Bluff &amp; Challenge:</strong> Claim any role; anyone can Challenge before Block. Truth swaps card; bluff loses 1 card.</p>
-      <p>• <strong>Assassinate (-3 🪙):</strong> Refunded if caught by Challenge; spent if blocked by Countess.</p>
-      <p>• <strong>Actions:</strong> Income +1 (safe), Foreign Aid +2 (Baron blocks), RAID -7 (unblockable; <strong>must at 10+ 🪙</strong>).</p>
+    <div class="bg-slate-900/75 p-3 rounded-xl border border-amber-500/35 space-y-2">
+      <div class="font-display text-xs font-bold text-amber-300 flex items-center gap-1.5 pb-1.5 border-b border-amber-500/20">
+        <span>🎲</span><span>Quick Rules (2–5 Players)</span>
+      </div>
+      <div class="space-y-1.5 text-[10.5px] leading-relaxed">
+        <p class="flex items-start gap-1.5">
+          <span class="text-amber-400 shrink-0">•</span>
+          <span>
+            <strong class="text-amber-200">Setup:</strong>
+            <strong class="text-white">2 hidden cards</strong> &amp; <strong class="text-amber-300">2 🪙</strong>
+            <span class="text-slate-400">(1 🪙 for 1st player in 2P)</span>.
+          </span>
+        </p>
+        <p class="flex items-start gap-1.5">
+          <span class="text-emerald-400 shrink-0">•</span>
+          <span>
+            <strong class="text-emerald-300">Goal:</strong>
+            Lose both cards = <strong class="text-rose-300">eliminated</strong>.
+            <strong class="text-amber-200">Last survivor wins!</strong>
+          </span>
+        </p>
+      </div>
     </div>
-    <div class="font-display text-xs font-bold text-amber-300 pt-1">Characters (3 each)</div>
-    ${ROLE_ORDER.map(rid => {
-      const r = ROLES[rid];
-      return `
-        <div class="flex items-center gap-2.5 bg-slate-900/70 p-2 rounded-xl border border-slate-700/80">
-          <div class="w-10 h-14 rounded-md overflow-hidden border-2 shrink-0" style="border-color:${r.color}">
-            ${getRolePortraitSVG(rid)}
-          </div>
-          <div class="min-w-0">
-            <div class="font-display text-xs font-bold text-white flex items-center gap-1">${getRoleIconMini(rid)} ${r.name}</div>
-            <div class="text-[10px] font-extrabold text-emerald-300">${r.actionName} • <span class="text-sky-300">${r.blockName}</span></div>
-          </div>
-        </div>`;
-    }).join('')}
+
+    <div class="bg-slate-900/75 p-3 rounded-xl border border-emerald-500/30 space-y-2">
+      <div class="font-display text-xs font-bold text-emerald-300 flex items-center gap-1.5 pb-1.5 border-b border-emerald-500/20">
+        <span>⚡</span><span>Basic Actions</span>
+        <span class="text-[9.5px] font-bold text-slate-400 ml-0.5">(Anyone)</span>
+      </div>
+      <div class="space-y-2 text-[10.5px] leading-relaxed">
+        <div class="flex items-start gap-2.5">
+          <span class="shrink-0 w-[88px] text-center px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 font-extrabold text-[10px] border border-amber-500/30">Income +1 🪙</span>
+          <span class="pt-0.5"><strong class="text-emerald-300">Safe</strong> — unblockable &amp; unchallengeable.</span>
+        </div>
+        <div class="flex items-start gap-2.5">
+          <span class="shrink-0 w-[88px] text-center px-1.5 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 font-extrabold text-[10px] border border-emerald-500/30">Aid +2 🪙</span>
+          <span class="pt-0.5">Blocked by <strong class="text-sky-300">Baron</strong>.</span>
+        </div>
+        <div class="flex items-start gap-2.5">
+          <span class="shrink-0 w-[88px] text-center px-1.5 py-0.5 rounded-md bg-orange-500/15 text-orange-300 font-extrabold text-[10px] border border-orange-500/30">RAID -7 🪙</span>
+          <span class="pt-0.5">Target loses 1 card • <strong class="text-orange-200">Unblockable</strong> • <strong class="text-amber-300">Mandatory at 10+ 🪙</strong>.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="bg-slate-900/75 p-3 rounded-xl border border-rose-500/35 space-y-2">
+      <div class="font-display text-xs font-bold text-rose-300 flex items-center gap-1.5 pb-1.5 border-b border-rose-500/20">
+        <span>🎭</span><span>Bluff, Challenge &amp; Block</span>
+      </div>
+      <div class="space-y-1.5 text-[10.5px] leading-relaxed">
+        <p class="flex items-start gap-1.5">
+          <span class="text-purple-400 shrink-0">•</span>
+          <span><strong class="text-purple-300">Bluff:</strong> Claim any role action or block anytime.</span>
+        </p>
+        <p class="flex items-start gap-1.5">
+          <span class="text-rose-400 shrink-0">•</span>
+          <span>
+            <strong class="text-rose-300">Challenge</strong> <span class="text-slate-400">(before Block)</span>:
+            <strong class="text-emerald-300">True</strong> → swap card, challenger loses 1 •
+            <strong class="text-rose-300">Bluff</strong> → bluffer loses 1 &amp; fails.
+          </span>
+        </p>
+        <p class="flex items-start gap-1.5">
+          <span class="text-sky-400 shrink-0">•</span>
+          <span>
+            <strong class="text-sky-300">Block:</strong> Target only for <strong class="text-red-300">Steal</strong> / <strong class="text-emerald-300">Assassinate</strong>.
+            <strong class="text-rose-200">Blocks can be challenged.</strong>
+          </span>
+        </p>
+        <p class="flex items-start gap-1.5">
+          <span class="text-emerald-400 shrink-0">•</span>
+          <span>
+            <strong class="text-emerald-300">Assassinate -3 🪙:</strong>
+            <strong class="text-emerald-200">Refunded</strong> if caught bluffing •
+            <strong class="text-rose-300">Spent</strong> if blocked.
+          </span>
+        </p>
+      </div>
+    </div>
+
+    <div class="space-y-2 pt-1">
+      <div class="font-display text-xs font-bold text-amber-300 px-0.5">Characters (3 copies each)</div>
+      ${ROLE_ORDER.map(rid => {
+        const r = ROLES[rid];
+        const hasAction = r.actionName !== 'No Action';
+        const hasBlock = r.blockName !== 'No Block';
+        return `
+          <div class="flex items-start gap-3 bg-slate-900/75 p-2.5 rounded-xl border border-slate-700/80">
+            <div class="w-10 h-14 rounded-md overflow-hidden border-2 shrink-0 mt-0.5" style="border-color:${r.color}">
+              ${getRolePortraitSVG(rid)}
+            </div>
+            <div class="min-w-0 flex-1 space-y-1">
+              <div class="font-display text-xs font-bold text-white flex items-center gap-1">${getRoleIconMini(rid)} ${escapeHTML(r.name)}</div>
+              <div class="text-[10px] font-extrabold leading-tight">
+                <span class="${hasAction ? 'text-emerald-300' : 'text-slate-400'}">${escapeHTML(r.actionName)}</span>
+                <span class="text-slate-500 mx-1">•</span>
+                <span class="${hasBlock ? 'text-sky-300' : 'text-slate-400'}">${escapeHTML(r.blockName)}</span>
+              </div>
+              <p class="text-[10.5px] text-slate-300 leading-relaxed">${escapeHTML(r.desc)}</p>
+            </div>
+          </div>`;
+      }).join('')}
+    </div>
   `;
 }
 
